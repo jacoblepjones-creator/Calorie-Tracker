@@ -1,0 +1,1 @@
+{"background_color":"#f7f7f5","description":"Snap a meal photo, get its nutrition breakdown.","display":"standalone","icons":[{"sizes":"180x180","src":"/static/icon-180.png","type":"image/png"},{"sizes":"512x512","src":"/static/icon-512.png","type":"image/png"}],"name":"Cal AI — Calorie Tracking","scope":"/","short_name":"Cal AI","start_url":"/","theme_color":"#16a34a"}
