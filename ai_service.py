@@ -153,6 +153,23 @@ def _strip_code_fences(text: str) -> str:
     return match.group(1) if match else text.strip()
 
 
+def _extract_json(text: str) -> dict:
+    """Parse the model's reply as JSON, tolerating prose around it. First
+    tries the whole reply, then the span from the first '{' to the last '}'.
+    Raises ValueError when nothing in the reply parses."""
+    cleaned = _strip_code_fences(text or "")
+    if not cleaned:
+        raise ValueError("AI returned an empty response")
+    try:
+        return json.loads(cleaned)
+    except json.JSONDecodeError:
+        pass
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if start != -1 and end > start:
+        return json.loads(cleaned[start:end + 1])
+    raise ValueError(f"AI reply was not JSON: {cleaned[:120]!r}")
+
+
 def _shrink_image(raw: bytes, max_side: int = 1024) -> bytes:
     """Downscale to max_side on the longest edge as JPEG. Vision tokens scale
     with image size, so a 12MP phone photo costs ~10x a 1024px one for the
@@ -298,7 +315,6 @@ def describe_food(description: str) -> dict:
 
     client = genai.Client(api_key=os.environ["GOOGLE_API_KEY"])
     last_error = None
-    response = None
     for model in MODEL_CANDIDATES:
         try:
             response = client.models.generate_content(
@@ -307,39 +323,41 @@ def describe_food(description: str) -> dict:
                 config={
                     "response_mime_type": "application/json",
                     "response_schema": FOOD_SEARCH_SCHEMA,
-                    "max_output_tokens": 500,
+                    "max_output_tokens": 1000,
                 },
             )
-            break
+            # Parse AND validate inside the per-model try: a model that
+            # returns malformed JSON, an empty reply, or impossible values
+            # must fall through to the next model, not fail the whole search
+            # (this is exactly what the "Kodiak protein waffles" failure was:
+            # one model's unparseable reply crashed the search outright).
+            data = _extract_json(response.text or "")
+            serving_g = float(data.get("serving_g") or 0)
+            if serving_g <= 0:
+                raise ValueError("AI gave no serving weight")
+            vals = {}
+            for key in ("calories", "protein_g", "carbs_g", "fat_g"):
+                v = data.get(key)
+                if v is None or float(v) < 0:
+                    raise ValueError(f"AI omitted {key}")
+                vals[key] = float(v)
+            k = 100.0 / serving_g  # per-serving label values -> per-100g
+            kcal100 = vals["calories"] * k
+            if kcal100 > 905:  # nothing has more than ~900 kcal/100g (pure fat)
+                raise ValueError("AI returned impossible calories")
+            label = (data.get("serving_label") or "").strip() or f"{round(serving_g)} g"
+            return {
+                "name": (data.get("name") or description).strip(),
+                "kcal": round(kcal100, 1),
+                "protein": round(vals["protein_g"] * k, 1),
+                "carbs": round(vals["carbs_g"] * k, 1),
+                "fat": round(vals["fat_g"] * k, 1),
+                "serving": label,
+                "serving_g": int(serving_g) if serving_g == int(serving_g) else round(serving_g, 1),
+                "ai": True,
+                "estimate": bool(data.get("is_estimate")),
+            }
         except Exception as exc:  # noqa: BLE001 — try the next model
             last_error = exc
             print(f"Gemini model {model} failed ({exc}) — trying next.", flush=True)
-    if response is None:
-        raise RuntimeError(f"all Gemini models failed; last error: {last_error}")
-    data = json.loads(_strip_code_fences(response.text or ""))
-
-    serving_g = float(data.get("serving_g") or 0)
-    if serving_g <= 0:
-        raise ValueError("AI gave no serving weight")
-    vals = {}
-    for key in ("calories", "protein_g", "carbs_g", "fat_g"):
-        v = data.get(key)
-        if v is None or float(v) < 0:
-            raise ValueError(f"AI omitted {key}")
-        vals[key] = float(v)
-    k = 100.0 / serving_g  # per-serving label values -> per-100g
-    kcal100 = vals["calories"] * k
-    if kcal100 > 905:  # nothing has more than ~900 kcal/100g (pure fat)
-        raise ValueError("AI returned impossible calories")
-    label = (data.get("serving_label") or "").strip() or f"{round(serving_g)} g"
-    return {
-        "name": (data.get("name") or description).strip(),
-        "kcal": round(kcal100, 1),
-        "protein": round(vals["protein_g"] * k, 1),
-        "carbs": round(vals["carbs_g"] * k, 1),
-        "fat": round(vals["fat_g"] * k, 1),
-        "serving": label,
-        "serving_g": int(serving_g) if serving_g == int(serving_g) else round(serving_g, 1),
-        "ai": True,
-        "estimate": bool(data.get("is_estimate")),
-    }
+    raise RuntimeError(f"all Gemini models failed; last error: {last_error}")
