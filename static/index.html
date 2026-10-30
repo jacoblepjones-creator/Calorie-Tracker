@@ -327,6 +327,10 @@
   .badge.ai { background: var(--badge-ai-bg); color: var(--badge-ai-tx); }
   .ing input { font-family: inherit; font-size: 0.9rem; border: 1px solid var(--border-strong); border-radius: 8px; padding: 6px 8px; width: 100%; background: var(--input); color: var(--ink); }
   .ing input.num { width: 76px; text-align: right; }
+  .ing.edit { flex-wrap: wrap; }
+  .macro-edit { flex-basis: 100%; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .macro-edit label { display: flex; flex-direction: column; gap: 3px; font-size: 0.72rem; color: var(--muted); font-weight: 600; }
+  .ing input.mac { text-align: right; }
   .nofood { text-align: center; padding: 26px 10px; }
   .nofood .ico { font-size: 3rem; }
   .nofood h3 { margin: 10px 0 6px; }
@@ -636,7 +640,8 @@
   <div class="sheet" role="dialog" aria-label="Search foods">
     <div class="sheet-grab"></div>
     <h2><span>Search foods</span><button class="sheet-x" data-close="search-backdrop" aria-label="Close">✕</button></h2>
-    <input class="search-input" id="food-q" type="search" placeholder="Search 15,000+ foods…" autocomplete="off">
+    <input class="search-input" id="food-q" type="search" placeholder="Search 15,000+ foods, or describe one…" autocomplete="off">
+    <button class="big-btn ghost" id="ai-food-btn" style="margin:8px 0 4px">✨ Describe it to AI</button>
     <div id="food-list"></div>
   </div>
 </div>
@@ -1256,6 +1261,11 @@ function renderResultCards(editing) {
   macros.innerHTML =
     macroBox("Carbs", r1(t.carbs)) + macroBox("Protein", r1(t.protein)) + macroBox("Fat", r1(t.fat));
   box.appendChild(macros);
+  const refreshTotals = () => {
+    const t2 = scaledTotals(scaledItems());
+    cal.querySelector(".c").textContent = ri(t2.calories) + " Cal";
+    macros.innerHTML = macroBox("Carbs", r1(t2.carbs)) + macroBox("Protein", r1(t2.protein)) + macroBox("Fat", r1(t2.fat));
+  };
 
   const h = document.createElement("div");
   h.style.cssText = "font-weight:700;margin:6px 0 2px;display:flex;justify-content:space-between;align-items:center";
@@ -1268,7 +1278,12 @@ function renderResultCards(editing) {
   items.forEach((it, i) => {
     const row = document.createElement("div"); row.className = "ing";
     if (editing) {
-      row.innerHTML = '<div class="in"><input class="nm" value=""><div class="s"></div></div><input class="num" type="number" min="0" step="1" value="">';
+      row.classList.add("edit");
+      row.innerHTML = '<div class="in"><input class="nm" value=""><div class="s"></div></div><input class="num" type="number" min="0" step="1" value="">' +
+        '<div class="macro-edit">' +
+        [["protein_g", "Protein"], ["carbs_g", "Carbs"], ["fat_g", "Fat"]].map((m) =>
+          '<label>' + m[1] + ' (g)<input class="mac" data-k="' + m[0] + '" type="number" min="0" step="0.1" inputmode="decimal"></label>').join("") +
+        "</div>";
       const nm = row.querySelector(".nm"), num = row.querySelector(".num");
       nm.value = it.detected_name; num.value = Math.round(it.calories);
       const origName = it.detected_name;
@@ -1279,17 +1294,45 @@ function renderResultCards(editing) {
         if (!name || name.toLowerCase() === String(origName).toLowerCase()) return;
         applyFoodNameFix(i, name);
       });
-      num.addEventListener("input", () => {
-        const v = Math.max(0, +num.value || 0), old = lastResult.items[i].calories || 1, k = v / old;
-        lastResult.items[i].calories = v;
-        for (const m of ["protein_g", "carbs_g", "fat_g"]) lastResult.items[i][m] = (lastResult.items[i][m] || 0) * k;
-        renderResultCards(true);
+      // Fields show the portion-scaled numbers; edits are stored back unscaled.
+      // They update in place (no re-render) so the keyboard stays up and a tap
+      // on "Save" right after typing is never lost.
+      const kS = portionScale() || 1, macInputs = row.querySelectorAll(".mac"), sEl = row.querySelector(".s");
+      const statusText = () => {
+        const b = lastResult.items[i];
+        return Math.round(b.estimated_weight_g * kS) + "g · " +
+          (b.edited ? "✎ edited" : b.verification_status === "verified" ? "✓ verified" : "AI estimated");
+      };
+      const syncRow = () => {
+        const b = lastResult.items[i];
+        num.value = Math.round(b.calories * kS);
+        macInputs.forEach((inp) => { inp.value = r1(b[inp.dataset.k] * kS); });
+        sEl.textContent = statusText();
+        refreshTotals();
+      };
+      macInputs.forEach((inp) => {
+        inp.value = r1(it[inp.dataset.k]);
+        inp.addEventListener("change", () => {
+          const b = lastResult.items[i], f = inp.dataset.k;
+          const v = Math.max(0, parseFloat(inp.value) || 0) / kS;
+          // keep calories in step: 4 Cal per g protein/carbs, 9 per g fat
+          b.calories = Math.max(0, (b.calories || 0) + (v - (b[f] || 0)) * (f === "fat_g" ? 9 : 4));
+          b[f] = v; b.edited = true;
+          syncRow();
+        });
       });
-      row.querySelector(".s").textContent = Math.round(it.estimated_weight_g) + "g · " + (it.verification_status === "verified" ? "✓ verified" : "AI estimated");
+      num.addEventListener("change", () => {
+        const b = lastResult.items[i];
+        const v = Math.max(0, +num.value || 0) / kS, old = b.calories || 0;
+        if (old > 0) for (const m of ["protein_g", "carbs_g", "fat_g"]) b[m] = (b[m] || 0) * (v / old);
+        b.calories = v; b.edited = true;
+        syncRow();
+      });
+      sEl.textContent = statusText();
     } else {
-      const verified = it.verification_status === "verified";
+      const verified = it.verification_status === "verified" && !it.edited;
       row.innerHTML = '<div class="in"><div class="t"></div><div class="s"></div></div>' +
-        '<span class="badge ' + (verified ? "verified" : "ai") + '">' + (verified ? "✓ verified" : "AI estimated") + "</span>" +
+        '<span class="badge ' + (verified ? "verified" : "ai") + '">' + (it.edited ? "✎ edited" : verified ? "✓ verified" : "AI estimated") + "</span>" +
         '<span class="cal">' + ri(it.calories) + " Cal</span>";
       row.querySelector(".t").textContent = it.detected_name;
       row.querySelector(".s").textContent = Math.round(it.estimated_weight_g) + "g";
@@ -1305,6 +1348,7 @@ function renderResultCards(editing) {
   const save = document.createElement("button");
   save.className = "big-btn go"; save.textContent = "Save to " + MEAL_LABEL[chosenMeal];
   save.addEventListener("click", () => {
+    const items = scaledItems(), t = scaledTotals(items); // current values, incl. any just-typed edits
     const day = getDay();
     // downscale the thumbnail so localStorage stays small
     shrinkPhoto(photoURL, (thumb) => {
@@ -1436,7 +1480,7 @@ function renderFoodList(q) {
   const hits = foodsCache.filter((f) => !query || f.name.toLowerCase().includes(query)).slice(0, 30);
   foodList.innerHTML = "";
   if (!hits.length) {
-    foodList.innerHTML = '<div class="empty-meal">No matches — try another search.</div>';
+    foodList.innerHTML = '<div class="empty-meal">No matches — try another search, or tap “Describe it to AI”.</div>';
     return;
   }
   for (const f of hits) {
@@ -1450,6 +1494,25 @@ function renderFoodList(q) {
     foodList.appendChild(b);
   }
 }
+
+// AI food search: describe a food in words (e.g. a branded product) and the AI
+// returns its nutrition, used exactly as described — no database substitution.
+const aiFoodBtn = document.getElementById("ai-food-btn");
+aiFoodBtn.addEventListener("click", async () => {
+  const description = foodQ.value.trim();
+  if (description.length < 3) { toast("Type what you ate first — brand, flavor, size."); foodQ.focus(); return; }
+  aiFoodBtn.disabled = true; aiFoodBtn.textContent = "Asking AI…";
+  try {
+    // api() sends the login token: /ai-food is login-only + rate-limited.
+    const d = await api("/ai-food", { method: "POST", body: JSON.stringify({ description }) });
+    closeSheet("search-backdrop");
+    openPortion(d, { meal: chosenMeal });
+  } catch (err) {
+    if (err.message !== "unauthorized") toast(err.message || "Couldn't reach the AI — try again.");
+  } finally {
+    aiFoodBtn.disabled = false; aiFoodBtn.textContent = "✨ Describe it to AI";
+  }
+});
 
 /* ---------- portion editor ---------- */
 const UNITS = [
@@ -1477,7 +1540,7 @@ function openPortion(food, opts) {
   if (opts.entry && opts.entry.qty) { pe.qty = opts.entry.qty; pe.unit = opts.entry.unit || "serving"; }
   if (opts.entry && opts.entry.meal) pe.meal = opts.entry.meal;
   document.getElementById("pe-name").textContent = food.name;
-  document.getElementById("pe-sub").textContent = food.serving + " (" + food.serving_g + "g) · " + Math.round(food.kcal) + " cal per 100g";
+  document.getElementById("pe-sub").textContent = food.serving + " (" + food.serving_g + "g) · " + Math.round(food.kcal) + " cal per 100g" + (food.ai ? (food.estimate ? " · AI estimate — check the label" : " · from AI") : "");
   const uw = document.getElementById("pe-units");
   uw.innerHTML = "";
   for (const u of UNITS) {
@@ -1519,6 +1582,7 @@ document.getElementById("pe-add").addEventListener("click", () => {
     title: pe.food.name, calories: m.calories, protein: m.protein, carbs: m.carbs, fat: m.fat,
     food: pe.food.name, grams: m.grams, qty: pe.qty, unit: pe.unit, meal: pe.meal, ts: Date.now(),
   };
+  if (pe.food.ai) entry.food_data = pe.food; // AI foods aren't in the database; keep them so the entry stays editable
   if (pe.mode === "edit") {
     for (const mm of MEALS) day.meals[mm] = day.meals[mm].filter((x) => x.id !== pe.entryId);
     day.meals[pe.meal].push({ ...entry, id: pe.entryId });
@@ -1536,7 +1600,7 @@ document.getElementById("pe-remove").addEventListener("click", () => {
 });
 // tap a logged DB food to edit its portion
 function openPortionForEntry(meal, en) {
-  const f = findFood(en.food);
+  const f = findFood(en.food) || en.food_data;
   if (!f) { toast("Can't edit this one"); return; }
   openPortion(f, { entry: { ...en, meal } });
 }

@@ -22,6 +22,7 @@ Production:   uvicorn main:app --host 0.0.0.0 --port $PORT
 """
 
 import os
+import time
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -53,6 +54,7 @@ def web_ui() -> FileResponse:
 @app.on_event("startup")
 def _startup() -> None:
     db.init_db()
+    _load_learned_barcodes()
 
 
 # ---------------------------------------------------------------------------
@@ -96,6 +98,10 @@ def signup(body: AuthBody, dbs=Depends(db.get_db)) -> dict:
         raise HTTPException(status_code=400, detail="Username: 3–20 letters, numbers or _.")
     if not auth.valid_password(body.password):
         raise HTTPException(status_code=400, detail="Password needs at least 4 characters.")
+    # One login only: once any account exists, signups are closed for good.
+    # (Checked after validation so bad input still gets its own error.)
+    if dbs.query(db.User).count() > 0:
+        raise HTTPException(status_code=403, detail="This app allows only one account — signups are closed.")
     if dbs.query(db.User).filter_by(username=username).first():
         raise HTTPException(status_code=400, detail="That username is taken.")
     user = db.User(username=username, pw_hash=auth.hash_password(body.password))
@@ -170,54 +176,86 @@ def health() -> dict:
     return {"status": "ok"}
 
 
-def _load_barcode_foods() -> list:
-    """Convert barcodes.json products into the /foods shape, so every
-    scannable product is also searchable by name (brand first)."""
+SEED_PATH = Path(__file__).parent / "barcodes.json"  # read-only seed shipped with the code
+
+
+def _read_seed() -> dict:
     import json
+
+    try:
+        return json.loads(SEED_PATH.read_text())
+    except Exception:
+        return {}
+
+
+BARCODE_SEED = _read_seed()
+_CURATED_NAMES = {f["name"].lower() for f in foods.FOODS}  # curated foods win name ties
+_SEEN_SIGS: set = set()
+
+
+def _barcode_entry_to_food(entry: dict):
+    """Convert one barcode product into the /foods shape (brand first), or
+    None if it should be skipped (no name, curated name clash, duplicate)."""
     import re
 
-    path = Path(__file__).parent / "barcodes.json"
-    try:
-        raw = json.loads(path.read_text())
-    except Exception:
-        return []
-    seen = {f["name"].lower() for f in foods.FOODS}  # curated foods win name ties
-    sigs = set()
+    name = (entry.get("name") or "").strip()
+    if not name:
+        return None
+    brand = (entry.get("brand") or "").strip()
+    brand = re.sub(r"\b(SA/NV|B\.V\.|GmbH|Inc\.?|Ltd\.?|S\.A\.|LLC|Co\.?)\b", "", brand).strip(" ,")
+    if brand and brand.isupper():
+        brand = brand.title()
+    if brand and brand.lower() not in name.lower():
+        name = f"{brand} {name}"
+    if name.lower() in _CURATED_NAMES:
+        return None
+    sig = (name.lower(), entry.get("kcal", 0) or 0, entry.get("protein", 0) or 0,
+           entry.get("carbs", 0) or 0, entry.get("fat", 0) or 0)
+    if sig in _SEEN_SIGS:
+        return None
+    _SEEN_SIGS.add(sig)
+    serving = entry.get("serving") or "100 g"
+    m = re.search(r"(\d+(?:\.\d+)?)\s*(?:g|ml)\b", serving)
+    serving_g = float(m.group(1)) if m else 100.0
+    return {
+        "name": name,
+        "kcal": entry.get("kcal", 0) or 0,
+        "protein": entry.get("protein", 0) or 0,
+        "carbs": entry.get("carbs", 0) or 0,
+        "fat": entry.get("fat", 0) or 0,
+        "serving": serving,
+        "serving_g": int(serving_g) if serving_g == int(serving_g) else serving_g,
+    }
+
+
+def _load_barcode_foods() -> list:
+    """Every product in the seed file, converted into the /foods shape, so
+    every scannable product is also searchable by name."""
     out = []
-    for entry in raw.values():
-        name = (entry.get("name") or "").strip()
-        if not name:
-            continue
-        brand = (entry.get("brand") or "").strip()
-        brand = re.sub(r"\b(SA/NV|B\.V\.|GmbH|Inc\.?|Ltd\.?|S\.A\.|LLC|Co\.?)\b", "", brand).strip(" ,")
-        if brand and brand.isupper():
-            brand = brand.title()
-        if brand and brand.lower() not in name.lower():
-            name = f"{brand} {name}"
-        if name.lower() in seen:
-            continue
-        sig = (name.lower(), entry.get("kcal", 0) or 0, entry.get("protein", 0) or 0,
-               entry.get("carbs", 0) or 0, entry.get("fat", 0) or 0)
-        if sig in sigs:
-            continue
-        sigs.add(sig)
-        serving = entry.get("serving") or "100 g"
-        m = re.search(r"(\d+(?:\.\d+)?)\s*(?:g|ml)\b", serving)
-        serving_g = float(m.group(1)) if m else 100.0
-        out.append({
-            "name": name,
-            "kcal": entry.get("kcal", 0) or 0,
-            "protein": entry.get("protein", 0) or 0,
-            "carbs": entry.get("carbs", 0) or 0,
-            "fat": entry.get("fat", 0) or 0,
-            "serving": serving,
-            "serving_g": int(serving_g) if serving_g == int(serving_g) else serving_g,
-        })
+    for entry in BARCODE_SEED.values():
+        food = _barcode_entry_to_food(entry)
+        if food:
+            out.append(food)
     return out
 
 
 BARCODE_FOODS = _load_barcode_foods()
 ALL_FOODS = foods.FOODS + BARCODE_FOODS
+
+
+def _load_learned_barcodes() -> None:
+    """At startup, add products learned from past online lookups (stored in
+    the database) to the searchable food list."""
+    dbs = db.SessionLocal()
+    try:
+        for row in dbs.query(db.Barcode).all():
+            food = _barcode_entry_to_food(row.data or {})
+            if food:
+                ALL_FOODS.append(food)
+    except Exception as exc:  # noqa: BLE001 — search still works without them
+        print(f"Couldn't load learned barcodes: {exc}", flush=True)
+    finally:
+        dbs.close()
 
 
 @app.get("/foods")
@@ -235,13 +273,71 @@ def list_foods(q: str = "", limit: int = 50) -> dict:
     return {"foods": [f for f in ALL_FOODS if query in f["name"].lower()][:limit]}
 
 
+class AIFoodBody(BaseModel):
+    description: str
+
+
+# AI food search costs Gemini quota, so it is login-only and capped per user
+# (the app allows only one account, and signup closes after the first one —
+# the cap is defense in depth). Single worker process, so an in-memory window
+# is enough; a restart just resets the counters.
+_AI_FOOD_LIMIT = 30  # searches per user per hour
+_AI_FOOD_WINDOW = 3600  # seconds
+_ai_food_hits: dict = {}
+
+
+def _check_ai_rate_limit(user_id: int) -> None:
+    """Record one AI food search for this user; 429 when over the hourly cap."""
+    now = time.time()
+    hits = [t for t in _ai_food_hits.get(user_id, []) if now - t < _AI_FOOD_WINDOW]
+    if len(hits) >= _AI_FOOD_LIMIT:
+        raise HTTPException(
+            status_code=429,
+            detail="Slow down — you've hit the AI search limit for this hour.",
+        )
+    hits.append(now)
+    _ai_food_hits[user_id] = hits
+
+
+@app.post("/ai-food")
+def ai_food(body: AIFoodBody, user=Depends(current_user)) -> dict:
+    """AI food search: describe a food (e.g. a branded product) in words and
+    get back its nutrition in the same shape as /foods, using exactly that
+    description. Errors are explicit — there is no fake fallback."""
+    description = " ".join((body.description or "").split())
+    if len(description) < 3:
+        raise HTTPException(status_code=400, detail="Describe the food a bit more.")
+    if len(description) > 200:
+        raise HTTPException(status_code=400, detail="Keep the description under 200 characters.")
+    _check_ai_rate_limit(user.id)
+    try:
+        return ai_service.describe_food(description)
+    except ai_service.AIUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001
+        print(f"AI food search failed: {exc}", flush=True)
+        raise HTTPException(status_code=502, detail="The AI couldn't work that one out — try rewording it.")
+
+
+def _should_persist_barcode(result: dict) -> bool:
+    """Only cache lookups worth searching later. A nameless product with no
+    nutrition at all ('Unknown product', all zeros) would pollute search with
+    a junk 0-calorie entry — still return it for this scan, just don't save
+    it. Named products (even 0-calorie ones like water) are always cached, so
+    every scannable product stays searchable with matching numbers."""
+    if (result.get("name") or "") != "Unknown product":
+        return True
+    return any((result.get(k) or 0) != 0 for k in ("kcal", "protein", "carbs", "fat"))
+
+
 @app.get("/barcode/{code}")
-def barcode_lookup(code: str) -> dict:
+def barcode_lookup(code: str, dbs=Depends(db.get_db)) -> dict:
     """Packaged-food lookup by barcode.
 
-    Checks the local cache first (barcodes.json — every successful online
-    lookup is saved here, so repeat scans work offline), then falls back to
-    Open Food Facts, which covers millions of real products (free, no key).
+    Checks the bundled seed file (barcodes.json) first, then the database
+    cache (every successful online lookup is saved there, so repeat scans
+    are instant and survive restarts), then falls back to Open Food Facts,
+    which covers millions of real products (free, no key).
     Returns the product name and per-100g macros, or 404 when unknown.
     """
     import json
@@ -251,13 +347,15 @@ def barcode_lookup(code: str) -> dict:
     if not 4 <= len(code) <= 20:
         raise HTTPException(status_code=400, detail="That doesn't look like a barcode.")
 
-    cache_path = Path(__file__).parent / "barcodes.json"
+    if code in BARCODE_SEED:
+        return {**BARCODE_SEED[code], "source": "cache"}
     try:
-        cache = json.loads(cache_path.read_text())
-    except Exception:
-        cache = {}
-    if code in cache:
-        return {**cache[code], "source": "cache"}
+        row = dbs.get(db.Barcode, code)
+    except Exception:  # noqa: BLE001 — a DB hiccup shouldn't block the lookup
+        dbs.rollback()
+        row = None
+    if row:
+        return {**row.data, "source": "cache"}
 
     url = f"https://world.openfoodfacts.org/api/v2/product/{code}.json"
     req = urllib.request.Request(url, headers={"User-Agent": "CalAI/0.1"})
@@ -285,12 +383,18 @@ def barcode_lookup(code: str) -> dict:
         "serving": product.get("serving_size") or "100 g",
         "source": "openfoodfacts",
     }
-    # remember it for offline repeat scans
-    try:
-        cache[code] = {k: v for k, v in result.items() if k != "source"}
-        cache_path.write_text(json.dumps(cache, indent=1))
-    except Exception:
-        pass
+    # Remember it in the database for repeat scans, and make it searchable now
+    # — unless it's a nameless, nutritionless lookup (see _should_persist_barcode).
+    if _should_persist_barcode(result):
+        try:
+            entry = {k: v for k, v in result.items() if k != "source"}
+            dbs.add(db.Barcode(code=code, data=entry))
+            dbs.commit()
+            food = _barcode_entry_to_food(entry)
+            if food:
+                ALL_FOODS.append(food)
+        except Exception:  # noqa: BLE001 — e.g. a concurrent scan saved it first
+            dbs.rollback()
     return result
 
 

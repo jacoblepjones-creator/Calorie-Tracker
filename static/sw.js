@@ -3,7 +3,7 @@
    Rule: only GET requests are ever cached. POSTs (like /analyze-meal)
    always go straight to the network and are never stored. */
 
-const CACHE_NAME = "cal-ai-v10";
+const CACHE_NAME = "cal-ai-v11";
 // The app shell: the page itself. (Bump CACHE_NAME if you change index.html.)
 const APP_SHELL = ["/", "/static/manifest.json"];
 

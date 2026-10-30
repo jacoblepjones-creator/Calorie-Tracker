@@ -62,6 +62,17 @@ class Day(Base):
     __table_args__ = (UniqueConstraint("user_id", "date", name="uq_user_date"),)
 
 
+class Barcode(Base):
+    """Products learned from online barcode lookups. Lives in the database
+    (not a file) so it survives restarts and redeploys on hosts with an
+    ephemeral disk, like Render's free tier."""
+
+    __tablename__ = "barcodes"
+    code = Column(String(20), primary_key=True)
+    data = Column(JSON, nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
 def init_db() -> None:
     Base.metadata.create_all(engine)
 
