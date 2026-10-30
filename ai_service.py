@@ -36,6 +36,17 @@ SYSTEM_INSTRUCTION = (
 
 MODEL = "gemini-3.8-flash"
 
+# Candidate models, newest first. Free-tier availability shifts over time, so
+# never depend on a single model: if one is retired or not enabled for the
+# key, the next one is tried. (The sandbox skill CLI already does this —
+# the app's direct SDK calls did not, which is why AI search failed every
+# time once 3.8-flash stopped working for the production key.)
+MODEL_CANDIDATES = [
+    "gemini-3.8-flash",
+    "gemini-3.5-flash",
+    "gemini-flash-latest",
+]
+
 # Structured-output schema for the production SDK tier, mirroring the
 # CLI's responseSchema: every nutrition field is required, so the model
 # returns a complete breakdown or a real failure — never a silent partial.
@@ -165,24 +176,33 @@ def _shrink_image(raw: bytes, max_side: int = 1024) -> bytes:
 
 
 def _call_gemini_sdk(image_bytes: bytes) -> dict:
-    """Tier 1: direct SDK call using the GOOGLE_API_KEY env var (production)."""
+    """Tier 1: direct SDK call using the GOOGLE_API_KEY env var (production).
+    Tries each candidate model in turn — a retired/unavailable model must
+    not sink the whole scan."""
     from google import genai  # imported here so other tiers need no SDK
 
     client = genai.Client(api_key=os.environ["GOOGLE_API_KEY"])
-    response = client.models.generate_content(
-        model=MODEL,
-        contents=[
-            {"text": SYSTEM_INSTRUCTION},
-            {"inline_data": {"mime_type": "image/jpeg", "data": _shrink_image(image_bytes)}},
-        ],
-        config={
-            "response_mime_type": "application/json",
-            "response_schema": SDK_RESPONSE_SCHEMA,
-            "max_output_tokens": 2000,
-        },
-    )
-    cleaned = _strip_code_fences(response.text or "")
-    return _validate_complete(json.loads(cleaned))
+    last_error = None
+    for model in MODEL_CANDIDATES:
+        try:
+            response = client.models.generate_content(
+                model=model,
+                contents=[
+                    {"text": SYSTEM_INSTRUCTION},
+                    {"inline_data": {"mime_type": "image/jpeg", "data": _shrink_image(image_bytes)}},
+                ],
+                config={
+                    "response_mime_type": "application/json",
+                    "response_schema": SDK_RESPONSE_SCHEMA,
+                    "max_output_tokens": 2000,
+                },
+            )
+            cleaned = _strip_code_fences(response.text or "")
+            return _validate_complete(json.loads(cleaned))
+        except Exception as exc:  # noqa: BLE001 — try the next model
+            last_error = exc
+            print(f"Gemini model {model} failed ({exc}) — trying next.", flush=True)
+    raise RuntimeError(f"all Gemini models failed; last error: {last_error}")
 
 
 # Path to the skill CLI that calls Gemini with the stored credential.
@@ -277,15 +297,25 @@ def describe_food(description: str) -> dict:
     from google import genai  # imported here so other tiers need no SDK
 
     client = genai.Client(api_key=os.environ["GOOGLE_API_KEY"])
-    response = client.models.generate_content(
-        model=MODEL,
-        contents=f"{FOOD_SEARCH_INSTRUCTION}\n\nFood: {description}",
-        config={
-            "response_mime_type": "application/json",
-            "response_schema": FOOD_SEARCH_SCHEMA,
-            "max_output_tokens": 500,
-        },
-    )
+    last_error = None
+    response = None
+    for model in MODEL_CANDIDATES:
+        try:
+            response = client.models.generate_content(
+                model=model,
+                contents=f"{FOOD_SEARCH_INSTRUCTION}\n\nFood: {description}",
+                config={
+                    "response_mime_type": "application/json",
+                    "response_schema": FOOD_SEARCH_SCHEMA,
+                    "max_output_tokens": 500,
+                },
+            )
+            break
+        except Exception as exc:  # noqa: BLE001 — try the next model
+            last_error = exc
+            print(f"Gemini model {model} failed ({exc}) — trying next.", flush=True)
+    if response is None:
+        raise RuntimeError(f"all Gemini models failed; last error: {last_error}")
     data = json.loads(_strip_code_fences(response.text or ""))
 
     serving_g = float(data.get("serving_g") or 0)

@@ -316,7 +316,10 @@ def ai_food(body: AIFoodBody, user=Depends(current_user)) -> dict:
         raise HTTPException(status_code=503, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
         print(f"AI food search failed: {exc}", flush=True)
-        raise HTTPException(status_code=502, detail="The AI couldn't work that one out — try rewording it.")
+        # Show the real reason in the app (login-only endpoint, so this
+        # stays private): a bare "couldn't work that one out" is useless
+        # for diagnosing a dead model, a bad key, or an empty quota.
+        raise HTTPException(status_code=502, detail=f"The AI couldn't work that one out ({str(exc)[:200]}).")
 
 
 def _should_persist_barcode(result: dict) -> bool:
