@@ -751,19 +751,16 @@
         <div class="bubble coach" id="coachGreet">Hey Gavin — ask me about your day, or tell me to log your weight or change your goal.</div>
       </div>
       <div class="chips" id="chipRow">
-        <button class="chip">Log my weight</button>
-        <button class="chip">Change my weight goal</button>
         <button class="chip">Am I on track today?</button>
-        <button class="chip">How much protein is left?</button>
         <button class="chip">What should I eat for dinner?</button>
-        <button class="chip">How much water have I had?</button>
+        <button class="chip">How much protein is left?</button>
       </div>
       <form class="chat-form" id="chatForm">
         <input id="chatInput" type="text" placeholder="Ask about your day, or say “log my weight”…" autocomplete="off" />
         <button type="submit">Send</button>
       </form>
     </section>
-    <p class="foot-note">Coach answers are computed on-device from your diary — no AI call.</p>
+    <p class="foot-note">Diary answers are computed on-device; anything else goes to the AI (marked ✨).</p>
     <div style="text-align:center;margin:26px 0 10px">
       <button id="logout-btn" style="border:none;background:none;color:var(--ink-2);font-size:0.85rem;cursor:pointer;font-family:inherit">Log out</button>
     </div>
@@ -2833,12 +2830,45 @@ function computeReply(q) {
   if (/^(hi|hey|hello|yo|sup)\b/.test(t)) return "Hey Gavin — you're at " + fmt(d.t.calories) + " of " + fmt(d.tgt) + " kcal with " + Math.round(d.pLeft) + "g of protein to go. Ask me anything about your day, or tell me to log your weight or change your goal.";
   if (t.indexOf("thank") !== -1) return "Anytime. You're " + Math.round(d.pLeft) + "g of protein from a clean day — go finish it.";
   if (/^\d+(?:\.\d+)?\s*(lbs?|pounds?|kg)?$/.test(t)) return "Is that a weight? Say “log my weight " + t.replace(/\s*(lbs?|pounds?|kg)$/, "") + "” and I'll save it — or “change my goal to " + t.replace(/\s*(lbs?|pounds?|kg)$/, "") + "” if it's your new goal.";
+  // No local answer: the caller asks the real AI instead (grounded in
+  // today's diary), and falls back to the day summary if AI is down.
+  return null;
+}
+function genericCoachSummary() {
+  var d = coachDay();
   return "Here's where today stands: " + fmt(d.t.calories) + " of " + fmt(d.tgt) + " kcal eaten, " + Math.round(d.pLeft) + "g of protein left, water at " + waterGlasses() + " of " + (store.goals.waterGoal || 8) + " glasses, weight " + (weightNow() != null ? fmtLbs(weightNow()) : "not logged") + " with a " + (weightGoal() != null ? fmtLbs(weightGoal()) : "not set") + " goal. Ask me about any of it — “How much protein is in a banana?”, “What did I eat for lunch?”, “How did I do this week?” — or tell me “log my weight 152” or “change my goal to 145”.";
 }
-function askCoach(q) {
+function coachContext() {
+  var d = coachDay();
+  return {
+    calories_eaten: Math.round(d.t.calories), calorie_goal: d.tgt, calories_left: Math.round(d.left),
+    protein_eaten: Math.round(d.t.protein), protein_goal: store.goals.protein, protein_left: Math.round(d.pLeft),
+    carbs_eaten: Math.round(d.t.carbs), fat_eaten: Math.round(d.t.fat),
+    burned: Math.round(d.burned), mode: store.goals.mode,
+    meals: d.meals.map(function (m) { return { meal: m.name, items: m.items.map(function (i) { return { name: i.name, cal: Math.round(i.cal) }; }) }; }),
+    water_glasses: waterGlasses(), water_goal: store.goals.waterGoal || 8,
+    weight_lb: weightNow(), weight_goal_lb: weightGoal()
+  };
+}
+async function askCoach(q) {
   addBubble(q, "me");
   var think = addBubble("Thinking…", "coach typing");
   var res = computeReply(q);
+  if (res === null) {
+    // Nothing local fits this question — ask the real AI, grounded in
+    // today's diary. AI answers carry the ✨ mark; on failure, the day
+    // summary stands in so the chat never goes empty.
+    try {
+      var d = await api("/coach-ask", { method: "POST", body: JSON.stringify({ question: q, context: coachContext() }) });
+      think.textContent = "✨ " + d.answer;
+    } catch (err) {
+      think.textContent = genericCoachSummary();
+      if (err.message !== "unauthorized") toast(err.message || "Couldn't reach the AI — here's today instead.");
+    }
+    think.classList.remove("typing");
+    think.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    return;
+  }
   if (typeof res === "string") res = { text: res };
   setTimeout(function () {
     think.textContent = res.text;
@@ -2856,8 +2886,11 @@ $("#chatForm").addEventListener("submit", function (e) {
   askCoach(v);
 });
 $("#aiBtn").addEventListener("click", function () {
-  switchView("coach");
-  setTimeout(function () { $("#chatInput").focus(); }, 300);
+  // Used to switch to the coach tab, but the coach is not a prompt area —
+  // "Ask AI" now opens Add food with the search box focused, where
+  // "Describe it to AI" (real Gemini food search) is right below.
+  // Coach stays reachable from the bottom nav.
+  setTargetMeal(chosenMeal); openSheet("searchSheet", $("#aiBtn"));
 });
 function renderCoach() {
   var d = coachDay();
