@@ -3,9 +3,13 @@
    Rule: only GET requests are ever cached. POSTs (like /analyze-meal)
    always go straight to the network and are never stored. */
 
-const CACHE_NAME = "cal-ai-v11";
+const CACHE_NAME = "cal-ai-v12";
 // The app shell: the page itself. (Bump CACHE_NAME if you change index.html.)
 const APP_SHELL = ["/", "/static/manifest.json"];
+// API routes must never be cached: with a root scope this worker sees them,
+// and a cache-first strategy would serve stale diary/food data. Only the
+// app shell and static assets go through the cache.
+const API_PREFIXES = ["/diary", "/foods", "/barcode", "/auth", "/health", "/ai-food", "/analyze-meal"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -29,6 +33,8 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   // Only handle our own origin; leave third-party requests alone.
   if (url.origin !== self.location.origin) return;
+  // Never intercept API calls — they always hit the network fresh.
+  if (API_PREFIXES.some((p) => url.pathname.startsWith(p))) return;
 
   event.respondWith(
     caches.match(event.request).then((cached) => {
