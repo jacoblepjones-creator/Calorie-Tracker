@@ -1103,7 +1103,7 @@ analyzeBtn.addEventListener("click", async () => {
   const form = new FormData();
   form.append("image", chosenFile);
   try {
-    const resp = await fetch("/analyze-meal", { method: "POST", body: form });
+    const resp = await fetch("/analyze-meal", { method: "POST", body: form, headers: { "Authorization": "Bearer " + authToken } });
     if (!resp.ok) {
       const d = await resp.json().catch(() => ({}));
       throw new Error(d.detail || ("Server error " + resp.status));
@@ -1773,15 +1773,31 @@ function doLogout(expired) {
 function scheduleSync() {
   if (!authToken) return;
   clearTimeout(syncTimer);
-  syncTimer = setTimeout(() => pushDay(todayKey()).catch(() => {}), 2000);
+  // Push the day being edited (the viewed day), not always today — edits to
+  // yesterday used to never reach the server, and the next login's pull
+  // then overwrote them with the server copy.
+  syncTimer = setTimeout(() => pushDay(dayKey(viewDate)).catch(() => {}), 2000);
 }
 async function pushDay(date) {
   if (!authToken || !store.days[date]) return;
   await api("/diary?date=" + date, { method: "PUT", body: JSON.stringify({ data: store.days[date] }) });
 }
+async function pushAllLocalDays() {
+  // Best-effort push of every local day that has anything logged, so offline
+  // edits to past days reach the server before a pull can overwrite them.
+  if (!authToken) return;
+  for (const date of Object.keys(store.days)) {
+    const d = store.days[date];
+    const has = d && (MEALS.some((m) => (d.meals[m] || []).length) || d.waterOz || d.weightLb);
+    if (has) await pushDay(date).catch(() => {});
+  }
+}
 async function pullServer() {
   syncHold = true;
   try {
+    // Push local days first: otherwise the pull below overwrites local edits
+    // to past days with the server copy that never received them.
+    await pushAllLocalDays();
     const { dates } = await api("/diary/dates?days=7");
     for (const d of dates || []) {
       const r = await api("/diary?date=" + d);
@@ -1844,7 +1860,7 @@ document.getElementById("logout-btn").addEventListener("click", async () => {
   doLogout(false);
   toast("Logged out");
 });
-window.addEventListener("online", () => { if (authToken) pushDay(todayKey()).catch(() => {}); });
+window.addEventListener("online", () => { if (authToken) pushAllLocalDays().catch(() => {}); });
 
 /* ---------- theme (light / dark) ---------- */
 function setTheme(t) {
@@ -1869,7 +1885,7 @@ document.getElementById("theme-btn").addEventListener("click", () => {
   renderDiary();
 })();
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("/static/sw.js").catch(() => {}));
+  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
 }
 </script>
 </body>
