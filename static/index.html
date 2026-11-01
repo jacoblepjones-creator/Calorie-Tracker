@@ -429,6 +429,7 @@
         font-size:22px;font-weight:700;display:grid;place-items:center;
       }
       .stepper .amt{flex:1;text-align:center}
+      .stepper .amt input{width:150px;max-width:100%;height:56px;font-family:"Sora";font-size:24px;font-weight:800;text-align:center;border:0;border-radius:16px;background:var(--card);box-shadow:var(--shadow-sm)}
       .stepper .amt b{font-family:"Sora";font-size:21px;font-weight:800}
       .stepper .amt span{display:block;font-size:12px;color:var(--ink-2);font-weight:600}
       .cta{
@@ -1041,7 +1042,7 @@
   <div class="units" id="peUnits"></div>
   <div class="stepper">
     <button id="peMinus" aria-label="Less">−</button>
-    <div class="amt"><input id="peQty" type="number" min="0" step="any" value="1" style="width:76px;text-align:center"></div>
+    <div class="amt"><input id="peQty" type="number" min="0" step="any" value="1"></div>
     <button id="pePlus" aria-label="More">+</button>
   </div>
   <div class="energy-total"><span class="t-lab">Total</span><span class="t-val" id="peCals">0 Cal</span></div>
