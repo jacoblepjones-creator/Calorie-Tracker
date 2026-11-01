@@ -1,15 +1,17 @@
 """AI vision service: turn a meal photo into structured nutrition data.
 
-Three tiers, best available wins:
+Two tiers, best available wins:
 1. PRODUCTION: the GOOGLE_API_KEY environment variable is set (e.g. on
-   Render/HuggingFace). The photo goes straight to Gemini 3.8 Flash via
-   the google-genai SDK. This is the tier production deployments use —
-   paste the key into the host's env dashboard, never into code.
+   Render/HuggingFace). The photo goes straight to Gemini via the
+   google-genai SDK. This is the tier production deployments use — paste
+   the key into the host's env dashboard, never into code.
 2. SANDBOX: no env key, but the google-gemini skill CLI exists (this dev
    VM). The CLI authenticates through the secure credential store, so the
    raw key never lives in code or environment variables here either.
-3. MOCK: clearly-labeled fake response so the endpoint works out of the
-   box for testing when neither tier is available.
+
+There is deliberately NO mock fallback: if every tier fails, the caller gets
+an exception (surfaced as a 503), because a fake "Grilled Chicken + White
+Rice" meal silently logged as a real result is worse than an honest error.
 """
 
 import json
@@ -22,16 +24,16 @@ import tempfile
 SYSTEM_INSTRUCTION = (
     "Analyze this meal photo. Output ONLY valid JSON, no markdown. "
     "For every distinct visible food item, estimate: name, weight in grams "
-    "(use plate/utensils for scale), calories, macros (protein/carbs/fat in "
-    "grams, 0.0 if negligible), and volume in US cups (or null). Include "
-    "hidden ingredients implied by cooking method (oils, sauces). List each "
+    "for the portion actually shown (use plate/utensils for scale, not a "
+    "generic serving), calories, macros (protein/carbs/fat in grams, 0.0 if "
+    "negligible), and volume in US cups (or null). Include hidden "
+    "ingredients implied by cooking method (oils, sauces). List each "
     "component separately — never merge items, never skip a visible one. "
     "Restaurant/takeout portions are generous: when torn between sizes, pick "
     "the LARGER. Sanity-check your total against what's typical for the dish; "
     "if far below, re-estimate upward. "
     "If no food is visible (person, pet, screenshot, scenery, ...), return "
-    '{"items": [], "meal_title": "<what you see>"}. Never invent food. '
-    "Every item MUST have all fields — never omit one."
+    '{"items": [], "meal_title": "<what you see>"}. Never invent food.'
 )
 
 MODEL = "gemini-3.8-flash"
@@ -122,30 +124,6 @@ def _validate_complete(result: dict) -> dict:
                 )
     return result
 
-# A clearly-labeled fake response used when no AI tier is available.
-MOCK_RESPONSE = {
-    "meal_title": "Mock meal (no AI available)",
-    "items": [
-        {
-            "name": "Grilled Chicken Breast",
-            "confidence": 0.95,
-            "quantity_label": "1 fillet",
-            "weight_g": 150,
-            "calories": 248,
-            "macros": {"protein": 46.5, "carbs": 0.0, "fat": 5.4},
-        },
-        {
-            "name": "White Rice",
-            "confidence": 0.92,
-            "quantity_label": "1 cup",
-            "weight_g": 180,
-            "calories": 234,
-            "macros": {"protein": 4.9, "carbs": 50.4, "fat": 0.5},
-        },
-    ],
-    "total_nutrition": {"calories": 482, "protein": 51.4, "carbs": 50.4, "fat": 5.9},
-}
-
 
 def _strip_code_fences(text: str) -> str:
     """Remove ```json ... ``` fences if the model added them anyway."""
@@ -170,13 +148,14 @@ def _extract_json(text: str) -> dict:
     raise ValueError(f"AI reply was not JSON: {cleaned[:120]!r}")
 
 
-def _shrink_image(raw: bytes, max_side: int = 1024) -> bytes:
+def _shrink_image(raw: bytes, max_side: int = 768) -> bytes:
     """Downscale to max_side on the longest edge as JPEG. Vision tokens scale
-    with image size, so a 12MP phone photo costs ~10x a 1024px one for the
-    same food-recognition quality. If Pillow is unavailable, return the
-    photo unchanged instead of failing the scan — a bigger photo costs more
-    tokens but still works. (A missing Pillow once silently forced every
-    production scan into the mock fallback; never again.)"""
+    with image size, so a 12MP phone photo costs ~10x a 768px one for the
+    same food-recognition quality — plate-sized items stay easily readable
+    at 768px. If Pillow is unavailable, return the photo unchanged instead
+    of failing the scan — a bigger photo costs more tokens but still works.
+    (A missing Pillow once silently forced every production scan into the
+    mock fallback; never again.)"""
     try:
         from PIL import Image
     except ImportError:
@@ -188,7 +167,7 @@ def _shrink_image(raw: bytes, max_side: int = 1024) -> bytes:
     if img.mode in ("RGBA", "P", "LA"):
         img = img.convert("RGB")
     buf = io.BytesIO()
-    img.save(buf, "JPEG", quality=85)
+    img.save(buf, "JPEG", quality=80)
     return buf.getvalue()
 
 
@@ -246,22 +225,26 @@ def _call_gemini_cli(image_bytes: bytes) -> dict:
 
 
 def analyze_meal_image(image_bytes: bytes) -> dict:
-    """Analyze a meal photo. Returns the raw AI JSON (mock if no AI tier)."""
+    """Analyze a meal photo. Returns the raw AI JSON.
+
+    Raises RuntimeError when every AI tier fails — callers turn that into a
+    503 rather than logging a fake meal."""
+    last_error = None
     # Tier 1: production env key.
     if os.environ.get("GOOGLE_API_KEY"):
         try:
             return _call_gemini_sdk(image_bytes)
         except Exception as exc:  # noqa: BLE001 — fall through to next tier
+            last_error = exc
             print(f"SDK call failed ({exc}) — trying skill CLI.", flush=True)
     # Tier 2: sandbox skill CLI.
     if os.path.isfile(ANALYZE_CLI):
         try:
             return _call_gemini_cli(image_bytes)
-        except Exception as exc:  # noqa: BLE001 — mock fallback is bulletproof
-            print(f"Skill CLI failed ({exc}) — returning MOCK response.", flush=True)
-    else:
-        print("No AI tier available — returning MOCK response.", flush=True)
-    return MOCK_RESPONSE
+        except Exception as exc:  # noqa: BLE001 — no tier left
+            last_error = exc
+            print(f"Skill CLI failed ({exc}) — no AI tier left.", flush=True)
+    raise RuntimeError(f"no AI tier available for meal scan; last error: {last_error}")
 
 
 # ---------------------------------------------------------------------------
@@ -273,13 +256,12 @@ def analyze_meal_image(image_bytes: bytes) -> dict:
 FOOD_SEARCH_INSTRUCTION = (
     "You are a nutrition database. The user describes ONE food or drink, often "
     "a branded packaged product. Use exactly the product described — do not "
-    "substitute a similar product. If you know the real nutrition label for it, "
-    "use the label values and set is_estimate to false. If you do not know the "
-    "exact product, give your best estimate for that kind of food and set "
-    "is_estimate to true. Give nutrition for ONE serving as printed on the "
-    "label (or a typical serving if there is no label), and the serving's "
-    "weight in grams (use ml as grams for drinks). Keep the product name close "
-    "to the user's wording, including brand and flavor. Output ONLY valid JSON."
+    "substitute a similar one. If you know its real label values, use them and "
+    "set is_estimate to false; otherwise give your best estimate for that kind "
+    "of food and set is_estimate to true. Give nutrition for ONE serving as "
+    "printed on the label (or a typical serving if none), and the serving's "
+    "weight in grams (ml as grams for drinks). Keep brand and flavor in the "
+    "name. Output ONLY valid JSON."
 )
 
 FOOD_SEARCH_SCHEMA = {
@@ -323,7 +305,7 @@ def describe_food(description: str) -> dict:
                 config={
                     "response_mime_type": "application/json",
                     "response_schema": FOOD_SEARCH_SCHEMA,
-                    "max_output_tokens": 1000,
+                    "max_output_tokens": 800,
                 },
             )
             # Parse AND validate inside the per-model try: a model that

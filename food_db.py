@@ -47,9 +47,12 @@ def get_verified(name: str) -> dict[str, float] | None:
     Two ways to match:
     1. difflib fuzzy matching above MATCH_CUTOFF (0.9) — handles typos and
        small wording differences, e.g. "grilled chiken breast".
-    2. Token-subset matching — handles shorter/longer phrasings, e.g. the AI
-       says "grilled chicken" but the database entry is "grilled chicken
-       breast". If every word of one name appears in the other, it's a match.
+    2. Exact token-set matching — handles word order only, e.g. the AI says
+       "chicken breast grilled" but the database entry is "grilled chicken
+       breast". The word sets must be identical: a subset in either
+       direction is NOT a match, because "apple pie" is not an apple and
+       "rice" is not "white rice" — subset matches used to mark both
+       "verified" with the wrong food's numbers.
 
     Returns None when nothing matches.
     """
@@ -61,11 +64,10 @@ def get_verified(name: str) -> dict[str, float] | None:
     if matches:
         return FOOD_DB[matches[0]]
 
-    # 2. Token-subset match for shorter/longer phrasings.
+    # 2. Same words, any order — nothing more, nothing less.
     name_tokens = set(normalized.split())
     for candidate in candidates:
-        cand_tokens = set(candidate.split())
-        if name_tokens <= cand_tokens or cand_tokens <= name_tokens:
+        if name_tokens == set(candidate.split()):
             return FOOD_DB[candidate]
 
     return None

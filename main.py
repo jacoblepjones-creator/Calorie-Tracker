@@ -51,6 +51,15 @@ def web_ui() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html")
 
 
+@app.get("/sw.js", include_in_schema=False)
+def service_worker() -> FileResponse:
+    """Serve the service worker from the site root so its scope covers the
+    whole app (/), not just /static/ — a worker registered from
+    /static/sw.js can only control /static/*, so the page at / was never
+    covered and offline mode never worked."""
+    return FileResponse(STATIC_DIR / "sw.js", media_type="application/javascript")
+
+
 @app.on_event("startup")
 def _startup() -> None:
     db.init_db()
@@ -193,13 +202,34 @@ _CURATED_NAMES = {f["name"].lower() for f in foods.FOODS}  # curated foods win n
 _SEEN_SIGS: set = set()
 
 
+def _is_plausible(entry: dict) -> bool:
+    """Reject impossible per-100g nutrition: nothing exceeds ~900 kcal/100g
+    (pure fat), macros can't sum far past 100g per 100g, and no value is
+    negative. The macro line sits at 102, not 100, because real labels round
+    a hair over (olive oil 100.1, ghee 100.2) — the junk sits far higher
+    (125, 142, 510). Seed data past these lines is bad data (e.g. 1470
+    kcal/100g), not a real product."""
+    kcal = entry.get("kcal", 0) or 0
+    protein = entry.get("protein", 0) or 0
+    carbs = entry.get("carbs", 0) or 0
+    fat = entry.get("fat", 0) or 0
+    if kcal < 0 or protein < 0 or carbs < 0 or fat < 0:
+        return False
+    if kcal > 905 or protein + carbs + fat > 102:
+        return False
+    return True
+
+
 def _barcode_entry_to_food(entry: dict):
     """Convert one barcode product into the /foods shape (brand first), or
-    None if it should be skipped (no name, curated name clash, duplicate)."""
+    None if it should be skipped (no name, implausible nutrition, curated
+    name clash, duplicate)."""
     import re
 
     name = (entry.get("name") or "").strip()
     if not name:
+        return None
+    if not _is_plausible(entry):
         return None
     brand = (entry.get("brand") or "").strip()
     brand = re.sub(r"\b(SA/NV|B\.V\.|GmbH|Inc\.?|Ltd\.?|S\.A\.|LLC|Co\.?)\b", "", brand).strip(" ,")
@@ -286,14 +316,17 @@ _AI_FOOD_WINDOW = 3600  # seconds
 _ai_food_hits: dict = {}
 
 
-def _check_ai_rate_limit(user_id: int) -> None:
-    """Record one AI food search for this user; 429 when over the hourly cap."""
+def _check_ai_rate_limit(user_id: int, what: str = "search") -> None:
+    """Record one AI call for this user; 429 when over the hourly cap.
+
+    One shared hourly bucket covers searches and scans alike — both burn
+    the same Gemini quota, and the app has a single account anyway."""
     now = time.time()
     hits = [t for t in _ai_food_hits.get(user_id, []) if now - t < _AI_FOOD_WINDOW]
     if len(hits) >= _AI_FOOD_LIMIT:
         raise HTTPException(
             status_code=429,
-            detail="Slow down — you've hit the AI search limit for this hour.",
+            detail=f"Slow down — you've hit the AI {what} limit for this hour.",
         )
     hits.append(now)
     _ai_food_hits[user_id] = hits
@@ -387,8 +420,9 @@ def barcode_lookup(code: str, dbs=Depends(db.get_db)) -> dict:
         "source": "openfoodfacts",
     }
     # Remember it in the database for repeat scans, and make it searchable now
-    # — unless it's a nameless, nutritionless lookup (see _should_persist_barcode).
-    if _should_persist_barcode(result):
+    # — unless it's a nameless, nutritionless lookup (see _should_persist_barcode)
+    # or its numbers are impossible (see _is_plausible).
+    if _should_persist_barcode(result) and _is_plausible(result):
         try:
             entry = {k: v for k, v in result.items() if k != "source"}
             dbs.add(db.Barcode(code=code, data=entry))
@@ -401,19 +435,25 @@ def barcode_lookup(code: str, dbs=Depends(db.get_db)) -> dict:
     return result
 
 
-def _build_food_item(ai_item: dict) -> FoodItem:
-    """Apply the hybrid logic to one AI-detected item.
+def _build_food_item(ai_item: dict):
+    """Apply the hybrid logic to one AI-detected item, or None to skip it.
 
     ai_item comes from the AI JSON: name, confidence, weight_g, calories,
-    macros{protein, carbs, fat}.
+    macros{protein, carbs, fat}. The AI's numbers are untrusted: a missing
+    or zero weight can't be turned into a FoodItem (weight must be > 0),
+    so such items are skipped instead of failing the whole scan; confidence
+    is clamped into 0–1 (the model sometimes answers 85 for 85%); negative
+    calories/macros/cups are clamped to 0.
     """
     name = ai_item.get("name", "unknown food")
     weight_g = float(ai_item.get("weight_g", 0) or 0)
-    confidence = float(ai_item.get("confidence", 0) or 0)
-    cups = float(ai_item.get("volume_cups", 0) or 0)
+    if weight_g <= 0:
+        return None
+    confidence = min(1.0, max(0.0, float(ai_item.get("confidence", 0) or 0)))
+    cups = max(0.0, float(ai_item.get("volume_cups", 0) or 0))
 
     verified = food_db.get_verified(name)
-    if verified is not None and weight_g > 0:
+    if verified is not None:
         # MATCH: trust the database, scale its per-100g values to the
         # AI-estimated weight.
         scale = weight_g / 100.0
@@ -439,31 +479,53 @@ def _build_food_item(ai_item: dict) -> FoodItem:
         estimated_weight_g=weight_g,
         estimated_cups=cups,
         confidence_score=confidence,
-        calories=float(ai_item.get("calories", 0) or 0),
-        protein_g=float(macros.get("protein", 0) or 0),
-        carbs_g=float(macros.get("carbs", 0) or 0),
-        fat_g=float(macros.get("fat", 0) or 0),
+        calories=max(0.0, float(ai_item.get("calories", 0) or 0)),
+        protein_g=max(0.0, float(macros.get("protein", 0) or 0)),
+        carbs_g=max(0.0, float(macros.get("carbs", 0) or 0)),
+        fat_g=max(0.0, float(macros.get("fat", 0) or 0)),
         verification_status="ai_estimated",
     )
 
 
+# Photo scans burn the same Gemini quota as AI search, so this endpoint is
+# login-only, rate-limited, and size-capped like /ai-food — an open endpoint
+# would let anyone with the public URL spend the owner's quota.
+_MAX_SCAN_BYTES = 10 * 1024 * 1024  # 10 MB; phone photos are smaller
+
+
 @app.post("/analyze-meal", response_model=MealAnalysis)
-async def analyze_meal(image: UploadFile = File(...)) -> MealAnalysis:
-    """Upload a meal photo and get back its nutrition breakdown."""
+def analyze_meal(image: UploadFile = File(...), user=Depends(current_user)) -> MealAnalysis:
+    """Upload a meal photo and get back its nutrition breakdown.
+
+    Plain def (not async): FastAPI runs sync endpoints in a threadpool, so
+    the blocking multi-model scan can't freeze the single Render worker for
+    every other request meanwhile.
+    """
     if not image.content_type or not image.content_type.startswith("image/"):
         raise HTTPException(status_code=400, detail="Please upload an image file.")
+    _check_ai_rate_limit(user.id, "scan")
 
-    image_bytes = await image.read()
+    image_bytes = image.file.read(_MAX_SCAN_BYTES + 1)
+    if len(image_bytes) > _MAX_SCAN_BYTES:
+        raise HTTPException(status_code=413, detail="That photo is over 10 MB — try a smaller one.")
     if not image_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
 
-    ai_result = ai_service.analyze_meal_image(image_bytes)
+    try:
+        ai_result = ai_service.analyze_meal_image(image_bytes)
+    except Exception as exc:  # noqa: BLE001 — every AI tier failed
+        # Never silently log a fake meal: a dead AI is a 503, not a result.
+        print(f"Meal scan failed on all AI tiers: {exc}", flush=True)
+        raise HTTPException(status_code=503, detail="The AI couldn't analyze this photo right now — try again.")
 
-    items = [_build_food_item(item) for item in ai_result.get("items", [])]
+    raw_items = ai_result.get("items", [])
+    items = [item for item in (_build_food_item(i) for i in raw_items) if item is not None]
 
     # No food visible: say so plainly instead of returning an empty breakdown.
+    # (Only when the AI itself saw nothing — items skipped for bad numbers
+    # keep the AI's title rather than claiming no food was there.)
     meal_title = ai_result.get("meal_title", "Meal")
-    if not items:
+    if not raw_items:
         meal_title = "No food detected"
 
     return MealAnalysis(
