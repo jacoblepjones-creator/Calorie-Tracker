@@ -588,6 +588,9 @@
       <button class="icon-btn" id="themeBtn" aria-label="Toggle dark mode">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
       </button>
+      <button class="icon-btn" id="settingsBtn" aria-label="Open settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+      </button>
     </div>
   </header>
 
@@ -767,6 +770,41 @@
   </main>
 
   <!-- ================= NAV ================= -->
+  <section class="sheet" id="settingsSheet" aria-label="Settings">
+    <div class="grab-zone" title="Drag down to close"><div class="grab"></div></div>
+    <h2>Settings</h2>
+    <p class="sub">Theme, units, and your data.</p>
+    <div class="energy-row">
+      <div class="e-lab"><b>Theme</b><span>Light or dark</span></div>
+      <div class="seg" id="themeSeg">
+        <button data-theme="light">Light</button>
+        <button data-theme="dark">Dark</button>
+      </div>
+    </div>
+    <div class="energy-row">
+      <div class="e-lab"><b>Weight unit</b><span>Everywhere weight shows</span></div>
+      <div class="seg" id="weightUnitSeg">
+        <button data-unit="lb">lb</button>
+        <button data-unit="kg">kg</button>
+      </div>
+    </div>
+    <div class="energy-row">
+      <div class="e-lab"><b>Food amounts</b><span>Default unit when adding food</span></div>
+      <div class="seg" id="foodUnitSeg">
+        <button data-unit="g">grams</button>
+        <button data-unit="oz">oz</button>
+      </div>
+    </div>
+    <div class="energy-row">
+      <div class="e-lab"><b>Your data</b><span>Export or clear this device's diary</span></div>
+    </div>
+    <div class="sheet-actions">
+      <button class="cta" id="exportDataBtn">Export my data</button>
+      <button class="ghost-btn" id="clearDataBtn" style="color:var(--coral)">Delete local data…</button>
+      <button class="ghost-btn" id="settingsLogoutBtn">Log out</button>
+    </div>
+  </section>
+
   <nav class="nav" aria-label="Main">
     <button class="on" data-view="diary">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z"/></svg>
@@ -1109,22 +1147,29 @@ var fmt = function (n) { return Math.round(n).toLocaleString("en-US"); };
 var ri = function (n) { return Math.round(Number(n || 0)); };
 var r1 = function (n) { return Math.round(Number(n || 0) * 10) / 10; };
 function esc(s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); }
-function fmtLbs(n) { return (Math.round(n * 10) / 10).toFixed(1) + " lbs"; }
+function settings() { return store.settings || DEFAULT_SETTINGS; }
+function unitLabel() { return settings().weightUnit === "kg" ? "kg" : "lbs"; }
+function toDisplayWeight(lb) { return settings().weightUnit === "kg" ? lb * 0.453592 : lb; }
+function fmtWeight(lb) { return (Math.round(toDisplayWeight(lb) * 10) / 10).toFixed(1) + " " + unitLabel(); }
+function fmtDiff(lb) { return (Math.round(toDisplayWeight(Math.abs(lb)) * 10) / 10).toFixed(1); }
+function weightStep() { return settings().weightUnit === "kg" ? 1.1 : 0.5; }
 
 /* ---------- store ---------- */
 var STORE_KEY = "calai-diary-v2";
 var MEALS = ["breakfast", "lunch", "dinner", "snack"];
 var MEAL_LABEL = { breakfast: "Breakfast", lunch: "Lunch", dinner: "Dinner", snack: "Snacks" };
 var DEFAULT_GOALS = { calories: 2600, carbs: 325, protein: 130, fat: 85, mode: "cut", adjust: 500, heightCm: null, age: 14, waterGoal: 8, weightGoalLb: null };
+var DEFAULT_SETTINGS = { weightUnit: "lb", foodUnit: "g" };
 function loadStore() {
   try {
     var s = JSON.parse(localStorage.getItem(STORE_KEY) || "null");
     if (s && s.days && s.goals) {
       s.goals = Object.assign({}, DEFAULT_GOALS, s.goals);
+      s.settings = Object.assign({}, DEFAULT_SETTINGS, s.settings);
       return s;
     }
   } catch (e) {}
-  return { days: {}, goals: Object.assign({}, DEFAULT_GOALS) };
+  return { days: {}, goals: Object.assign({}, DEFAULT_GOALS), settings: Object.assign({}, DEFAULT_SETTINGS) };
 }
 var store = loadStore();
 var syncHold = false, syncTimer = null;
@@ -1199,6 +1244,46 @@ function setTheme(t) {
 setTheme(localStorage.getItem("calai-theme") || "light");
 $("#themeBtn").addEventListener("click", function () {
   setTheme(document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark");
+});
+
+/* ---------- settings ---------- */
+function renderSettings() {
+  var s = settings();
+  $$("#themeSeg button").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-theme") === (document.documentElement.getAttribute("data-theme") || "light")); });
+  $$("#weightUnitSeg button").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-unit") === s.weightUnit); });
+  $$("#foodUnitSeg button").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-unit") === s.foodUnit); });
+}
+$$("#themeSeg button").forEach(function (b) { b.addEventListener("click", function () { setTheme(b.getAttribute("data-theme")); renderSettings(); }); });
+$$("#weightUnitSeg button").forEach(function (b) { b.addEventListener("click", function () {
+  store.settings = Object.assign({}, DEFAULT_SETTINGS, store.settings);
+  store.settings.weightUnit = b.getAttribute("data-unit");
+  saveStore(); renderSettings(); renderWeight(); renderDiary(); renderProgress();
+  toast("Weight unit: " + unitLabel());
+}); });
+$$("#foodUnitSeg button").forEach(function (b) { b.addEventListener("click", function () {
+  store.settings = Object.assign({}, DEFAULT_SETTINGS, store.settings);
+  store.settings.foodUnit = b.getAttribute("data-unit");
+  saveStore(); renderSettings();
+  toast("Food amounts: " + (store.settings.foodUnit === "oz" ? "oz" : "grams"));
+}); });
+$("#settingsBtn").addEventListener("click", function () { renderSettings(); openSheet("settingsSheet", this); });
+$("#exportDataBtn").addEventListener("click", function () {
+  var blob = new Blob([JSON.stringify({ exported_at: new Date().toISOString(), goals: store.goals, settings: settings(), days: store.days }, null, 2)], { type: "application/json" });
+  var a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = "cal-ai-export.json";
+  a.click();
+  setTimeout(function () { URL.revokeObjectURL(a.href); }, 1000);
+  toast("Export downloaded.");
+});
+$("#clearDataBtn").addEventListener("click", function () {
+  if (!confirm("Delete all diary data on this device? Your account stays, but this device's diary, goals, and settings will be cleared.")) return;
+  try { localStorage.removeItem(STORE_KEY); } catch (e) {}
+  location.reload();
+});
+$("#settingsLogoutBtn").addEventListener("click", async function () {
+  try { await api("/auth/logout", { method: "POST" }); } catch (e) {}
+  doLogout(false);
 });
 
 /* ---------- toast ---------- */
@@ -1379,23 +1464,23 @@ function weightDiff() {
 function renderWeight() {
   var now = weightNow(), goal = weightGoal(), diff = weightDiff();
   var btn = $("#weightGoalBtn");
-  if (btn) btn.textContent = goal != null ? ("Goal " + fmtLbs(goal) + " · Edit") : "Set goal · Edit";
-  var nowMeta = $("#weightNowMeta"); if (nowMeta) nowMeta.textContent = now != null ? fmtLbs(now) : "—";
+  if (btn) btn.textContent = goal != null ? ("Goal " + fmtWeight(goal) + " · Edit") : "Set goal · Edit";
+  var nowMeta = $("#weightNowMeta"); if (nowMeta) nowMeta.textContent = now != null ? fmtWeight(now) : "—";
   var goalMeta = $("#weightGoalMeta");
   if (goalMeta) {
-    if (now == null) goalMeta.textContent = goal != null ? ("Goal " + fmtLbs(goal)) : "No goal set";
+    if (now == null) goalMeta.textContent = goal != null ? ("Goal " + fmtWeight(goal)) : "No goal set";
     else if (goal == null) goalMeta.textContent = "No goal set — tap Edit to set one";
-    else if (diff > 0) goalMeta.textContent = "Goal " + fmtLbs(goal) + " · " + Math.abs(diff).toFixed(1) + " lbs to go";
-    else if (diff < 0) goalMeta.textContent = "Goal " + fmtLbs(goal) + " · " + Math.abs(diff).toFixed(1) + " lbs past goal";
-    else goalMeta.textContent = "Goal " + fmtLbs(goal) + " · Goal reached";
+    else if (diff > 0) goalMeta.textContent = "Goal " + fmtWeight(goal) + " · " + fmtDiff(diff) + " " + unitLabel() + " to go";
+    else if (diff < 0) goalMeta.textContent = "Goal " + fmtWeight(goal) + " · " + fmtDiff(diff) + " " + unitLabel() + " past goal";
+    else goalMeta.textContent = "Goal " + fmtWeight(goal) + " · Goal reached";
   }
-  var gv = $("#weightGoalVal"); if (gv) gv.textContent = goal != null ? fmtLbs(goal) : "—";
-  var nv = $("#weightNowVal"); if (nv) nv.textContent = now != null ? fmtLbs(now) : "—";
+  var gv = $("#weightGoalVal"); if (gv) gv.textContent = goal != null ? fmtWeight(goal) : "—";
+  var nv = $("#weightNowVal"); if (nv) nv.textContent = now != null ? fmtWeight(now) : "—";
   var gs = $("#weightGoalSub");
   if (gs) {
     if (now == null || goal == null) gs.textContent = "Log a weight and set a goal to track the gap";
-    else if (diff > 0) gs.textContent = Math.abs(diff).toFixed(1) + " lbs to go from where you are now";
-    else if (diff < 0) gs.textContent = "You're " + Math.abs(diff).toFixed(1) + " lbs past your goal — nice, adjust it any time";
+    else if (diff > 0) gs.textContent = fmtDiff(diff) + " " + unitLabel() + " to go from where you are now";
+    else if (diff < 0) gs.textContent = "You're " + fmtDiff(diff) + " " + unitLabel() + " past your goal — nice, adjust it any time";
     else gs.textContent = "You're right on your goal";
   }
   var gmin = $("#weightGoalMinus"); if (gmin) gmin.disabled = goal != null && goal <= WEIGHT_MIN;
@@ -1438,16 +1523,16 @@ function renderWeightChart() {
     });
   }
   var fl = $("#weightFirstSvgLabel");
-  if (fl) { fl.textContent = fmtLbs(series[0].lb); fl.setAttribute("x", Math.round(xFor(0))); fl.setAttribute("y", Math.max(12, Math.round(yFor(series[0].lb)) - 10)); }
+  if (fl) { fl.textContent = fmtWeight(series[0].lb); fl.setAttribute("x", Math.round(xFor(0))); fl.setAttribute("y", Math.max(12, Math.round(yFor(series[0].lb)) - 10)); }
   var nl = $("#weightNowSvgLabel");
-  if (nl) { nl.textContent = fmtLbs(series[series.length - 1].lb); nl.setAttribute("x", Math.min(252, Math.round(xFor(series.length - 1)) - 54)); nl.setAttribute("y", Math.min(126, Math.round(yFor(series[series.length - 1].lb)) + 22)); }
+  if (nl) { nl.textContent = fmtWeight(series[series.length - 1].lb); nl.setAttribute("x", Math.min(252, Math.round(xFor(series.length - 1)) - 54)); nl.setAttribute("y", Math.min(126, Math.round(yFor(series[series.length - 1].lb)) + 22)); }
   var gl = $("#weightGoalLine"), gd = $("#weightGoalDot"), gt = $("#weightGoalSvgLabel");
   if (goal != null) {
     var gy = Math.max(12, Math.min(126, Math.round(yFor(goal))));
     if (gl) { gl.style.display = ""; gl.setAttribute("y1", gy); gl.setAttribute("y2", gy); }
     if (gd) { gd.style.display = ""; gd.setAttribute("cy", gy); }
-    if (gt) { gt.style.display = ""; gt.textContent = "GOAL · " + fmtLbs(goal).toUpperCase(); gt.setAttribute("y", Math.max(12, gy - 8)); }
-    if (svg) svg.setAttribute("aria-label", "Weight chart with a goal line at " + fmtLbs(goal));
+    if (gt) { gt.style.display = ""; gt.textContent = "GOAL · " + fmtWeight(goal).toUpperCase(); gt.setAttribute("y", Math.max(12, gy - 8)); }
+    if (svg) svg.setAttribute("aria-label", "Weight chart with a goal line at " + fmtWeight(goal));
   } else {
     if (gl) gl.style.display = "none";
     if (gd) gd.style.display = "none";
@@ -1458,21 +1543,21 @@ function bindWeightStep(id, fn) { var el = $(id); if (el) el.addEventListener("c
 $("#weightGoalBtn").addEventListener("click", function () { renderWeight(); openSheet("weightSheet", this); });
 bindWeightStep("#weightGoalMinus", function () {
   var g = weightGoal();
-  store.goals.weightGoalLb = Math.max(WEIGHT_MIN, Math.round(((g == null ? (weightNow() || 150) : g) - 0.5) * 10) / 10);
+  store.goals.weightGoalLb = Math.max(WEIGHT_MIN, Math.round(((g == null ? (weightNow() || 150) : g) - weightStep()) * 10) / 10);
   saveStore(); renderWeight(); renderProgress();
 });
 bindWeightStep("#weightGoalPlus", function () {
   var g = weightGoal();
-  store.goals.weightGoalLb = Math.min(WEIGHT_MAX, Math.round(((g == null ? (weightNow() || 150) : g) + 0.5) * 10) / 10);
+  store.goals.weightGoalLb = Math.min(WEIGHT_MAX, Math.round(((g == null ? (weightNow() || 150) : g) + weightStep()) * 10) / 10);
   saveStore(); renderWeight(); renderProgress();
 });
 bindWeightStep("#weightNowMinus", function () {
   var now = weightNow(); if (now == null) return;
-  getDay().weightLb = Math.max(WEIGHT_MIN, Math.round((now - 0.5) * 10) / 10);
+  getDay().weightLb = Math.max(WEIGHT_MIN, Math.round((now - weightStep()) * 10) / 10);
   saveStore(); renderWeight(); renderDiary(); renderProgress();
 });
 bindWeightStep("#weightNowPlus", function () {
-  var now = weightNow(); if (now == null) { getDay().weightLb = 150; } else { getDay().weightLb = Math.min(WEIGHT_MAX, Math.round((now + 0.5) * 10) / 10); }
+  var now = weightNow(); if (now == null) { getDay().weightLb = 150; } else { getDay().weightLb = Math.min(WEIGHT_MAX, Math.round((now + weightStep()) * 10) / 10); }
   saveStore(); renderWeight(); renderDiary(); renderProgress();
 });
 
@@ -1534,7 +1619,7 @@ function renderProgress() {
     return (now - d) / 86400000 <= 28;
   });
   $("#weightChangeStat").textContent = recent.length >= 2
-    ? ((recent[recent.length - 1].lb - recent[0].lb) > 0 ? "+" : "−") + Math.abs(recent[recent.length - 1].lb - recent[0].lb).toFixed(1) + " lbs"
+    ? ((recent[recent.length - 1].lb - recent[0].lb) > 0 ? "+" : "−") + fmtDiff(recent[recent.length - 1].lb - recent[0].lb) + " " + unitLabel()
     : "—";
   var finished = 0, onGoal = 0;
   for (var i = 1; i <= 7; i++) {
@@ -2263,7 +2348,7 @@ function qtyForUnit(grams, unit, food) {
 }
 function openPortion(food, opts) {
   opts = opts || {};
-  pe = { food: food, qty: 1, unit: "serving", mode: opts.entry ? "edit" : "add", entryId: opts.entry ? opts.entry.id : null, meal: opts.meal || chosenMeal || "dinner" };
+  pe = { food: food, qty: 1, unit: settings().foodUnit === "oz" ? "oz" : "g", mode: opts.entry ? "edit" : "add", entryId: opts.entry ? opts.entry.id : null, meal: opts.meal || chosenMeal || "dinner" };
   if (opts.entry && opts.entry.qty) { pe.qty = opts.entry.qty; pe.unit = opts.entry.unit || "serving"; }
   if (opts.entry && opts.entry.meal) pe.meal = opts.entry.meal;
   $("#peName").textContent = food.name;
@@ -2581,6 +2666,7 @@ function anyNum(text) {
   if (!m) return null;
   var v = parseFloat(m[1]);
   if (/kg/i.test(text)) v = v * 2.2046;
+  else if (settings().weightUnit === "kg") v = v * 2.2046;
   return Math.round(v * 10) / 10;
 }
 function saneWeight(v) { return v !== null && !isNaN(v) && v >= WEIGHT_MIN && v <= WEIGHT_MAX; }
@@ -2590,6 +2676,7 @@ function goalNum(text) {
   if (!m) return null;
   var v = parseFloat(m[1]);
   if (/kg/i.test(s)) v = v * 2.2046;
+  else if (settings().weightUnit === "kg") v = v * 2.2046;
   v = Math.round(v * 10) / 10;
   return saneWeight(v) ? v : null;
 }
@@ -2605,12 +2692,12 @@ function coachLogWeight(v) {
   saveStore(); renderWeight(); renderDiary(); renderProgress();
   var diff = weightDiff(), tail;
   if (diff == null) tail = "No weight goal set yet — tap Edit on the Progress tab to set one.";
-  else if (diff > 0) tail = "That's " + Math.abs(diff).toFixed(1) + " lbs to go to your goal of " + fmtLbs(weightGoal()) + ".";
-  else if (diff < 0) tail = "That's past your goal of " + fmtLbs(weightGoal()) + " — nice work.";
-  else tail = "That's exactly your goal of " + fmtLbs(weightGoal()) + " — nailed it.";
+  else if (diff > 0) tail = "That's " + fmtDiff(diff) + " " + unitLabel() + " to go to your goal of " + fmtWeight(weightGoal()) + ".";
+  else if (diff < 0) tail = "That's past your goal of " + fmtWeight(weightGoal()) + " — nice work.";
+  else tail = "That's exactly your goal of " + fmtWeight(weightGoal()) + " — nailed it.";
   var change = prev == null ? 0 : Math.round((v - prev) * 10) / 10;
-  var changeNote = change === 0 ? "" : " (" + (change > 0 ? "+" : "−") + Math.abs(change).toFixed(1) + " lbs from " + fmtLbs(prev) + ")";
-  return { text: "Logged — your new weight is " + fmtLbs(v) + changeNote + ". " + tail + " I updated it on your Progress chart too.", toast: "Weight logged: " + fmtLbs(v) };
+  var changeNote = change === 0 ? "" : " (" + (change > 0 ? "+" : "−") + fmtDiff(change) + " " + unitLabel() + " from " + fmtWeight(prev) + ")";
+  return { text: "Logged — your new weight is " + fmtWeight(v) + changeNote + ". " + tail + " I updated it on your Progress chart too.", toast: "Weight logged: " + fmtWeight(v) };
 }
 function coachSetGoal(v) {
   var prev = weightGoal();
@@ -2619,10 +2706,10 @@ function coachSetGoal(v) {
   saveStore(); renderWeight(); renderProgress();
   var diff = weightDiff(), tail, now = weightNow();
   if (now == null) tail = "Log a weight and I'll tell you the gap.";
-  else if (diff > 0) tail = "You're " + Math.abs(diff).toFixed(1) + " lbs away at " + fmtLbs(now) + ".";
-  else if (diff < 0) tail = "You're already " + Math.abs(diff).toFixed(1) + " lbs past it at " + fmtLbs(now) + " — set it lower if you want a new target.";
-  else tail = "You're right on it at " + fmtLbs(now) + ".";
-  return { text: "Goal updated — your weight goal is now " + fmtLbs(v) + (prev != null && v !== prev ? " (was " + fmtLbs(prev) + ")" : "") + ". " + tail + " The dashed goal line on your Progress chart moved too.", toast: "Weight goal: " + fmtLbs(v) };
+  else if (diff > 0) tail = "You're " + fmtDiff(diff) + " " + unitLabel() + " away at " + fmtWeight(now) + ".";
+  else if (diff < 0) tail = "You're already " + fmtDiff(diff) + " " + unitLabel() + " past it at " + fmtWeight(now) + " — set it lower if you want a new target.";
+  else tail = "You're right on it at " + fmtWeight(now) + ".";
+  return { text: "Goal updated — your weight goal is now " + fmtWeight(v) + (prev != null && v !== prev ? " (was " + fmtWeight(prev) + ")" : "") + ". " + tail + " The dashed goal line on your Progress chart moved too.", toast: "Weight goal: " + fmtWeight(v) };
 }
 function coachSetCalGoal(v) {
   v = Math.round(v);
@@ -2740,14 +2827,14 @@ function computeReply(q) {
     var gv = goalNum(raw);
     if (gv !== null) return coachSetGoal(gv);
     pendingAction = "goal";
-    var nowTxt = weightNow() != null ? "You're at " + fmtLbs(weightNow()) + " and the goal is " + (weightGoal() != null ? fmtLbs(weightGoal()) : "not set yet") : "No weight logged yet";
+    var nowTxt = weightNow() != null ? "You're at " + fmtWeight(weightNow()) + " and the goal is " + (weightGoal() != null ? fmtWeight(weightGoal()) : "not set yet") : "No weight logged yet";
     return "What's your new weight goal? " + nowTxt + " — just give me the number in lbs.";
   }
   if (isWeightLogRequest(raw)) {
     var wInline = (/\d/.test(raw) && (t.indexOf(" is ") !== -1 || t.indexOf("weigh") !== -1 || /lbs?|pounds?|kg/.test(t) || /(log|record|enter|add)/.test(t))) ? anyNum(raw) : null;
     if (wInline !== null && saneWeight(wInline)) return coachLogWeight(wInline);
     pendingAction = "weight";
-    return "What's your new weight? Just the number in lbs" + (weightNow() != null ? " — you're at " + fmtLbs(weightNow()) + " now, goal is " + (weightGoal() != null ? fmtLbs(weightGoal()) : "not set yet") : "") + ".";
+    return "What's your new weight? Just the number in " + unitLabel() + (weightNow() != null ? " — you're at " + fmtWeight(weightNow()) + " now, goal is " + (weightGoal() != null ? fmtWeight(weightGoal()) : "not set yet") : "") + ".";
   }
   if (/(i weigh|my weight is|weight is|i'?m at)\s*\d/.test(t) || /^\s*\d+(?:\.\d+)?\s*(lbs?|pounds?|kg)\s*$/.test(t)) {
     var w2 = anyNum(raw);
@@ -2759,25 +2846,25 @@ function computeReply(q) {
   if (t.indexOf("goal") !== -1) {
     var diff = weightDiff();
     if (diff == null) return "No weight goal set yet. Say “change my goal to …” to set one.";
-    var dist = diff > 0 ? "You're " + Math.abs(diff).toFixed(1) + " lbs away at " + fmtLbs(weightNow()) + "."
-      : diff < 0 ? "You're already " + Math.abs(diff).toFixed(1) + " lbs past it at " + fmtLbs(weightNow()) + "."
-      : "You're right on it at " + fmtLbs(weightNow()) + ".";
-    return "Your weight goal is " + fmtLbs(weightGoal()) + ". " + dist + " Want to change it? Just say “change my goal to …”.";
+    var dist = diff > 0 ? "You're " + fmtDiff(diff) + " " + unitLabel() + " away at " + fmtWeight(weightNow()) + "."
+      : diff < 0 ? "You're already " + fmtDiff(diff) + " " + unitLabel() + " past it at " + fmtWeight(weightNow()) + "."
+      : "You're right on it at " + fmtWeight(weightNow()) + ".";
+    return "Your weight goal is " + fmtWeight(weightGoal()) + ". " + dist + " Want to change it? Just say “change my goal to …”.";
   }
   if (t.indexOf("lost") !== -1 || (t.indexOf("lose") !== -1 && t.indexOf("weight") !== -1) || (t.indexOf("down") !== -1 && t.indexOf("weight") !== -1)) {
     var series = weightSeries();
     if (series.length < 2) return "Not enough weigh-ins yet to measure a change — log your weight and I'll track it.";
     var lost = Math.round((series[0].lb - weightNow()) * 10) / 10;
-    var diffTxt = weightDiff() == null ? "" : " " + Math.abs(weightDiff()).toFixed(1) + " lbs to your goal now.";
+    var diffTxt = weightDiff() == null ? "" : " " + fmtDiff(weightDiff()) + " " + unitLabel() + " to your goal now.";
     return lost > 0
-      ? "You've lost " + lost.toFixed(1) + " lbs since the start of this chart — " + fmtLbs(series[0].lb) + " down to " + fmtLbs(weightNow()) + "." + diffTxt
-      : "You're at " + fmtLbs(weightNow()) + ", about level with where this chart started (" + fmtLbs(series[0].lb) + ")." + diffTxt;
+      ? "You've lost " + fmtDiff(lost) + " " + unitLabel() + " since the start of this chart — " + fmtWeight(series[0].lb) + " down to " + fmtWeight(weightNow()) + "." + diffTxt
+      : "You're at " + fmtWeight(weightNow()) + ", about level with where this chart started (" + fmtWeight(series[0].lb) + ")." + diffTxt;
   }
   if (t.indexOf("weigh") !== -1 || t.indexOf("my weight") !== -1) {
     if (weightNow() == null) return "No weight logged yet — say “log my weight” to start tracking.";
     var d2 = weightDiff();
-    if (d2 == null) return "You're at " + fmtLbs(weightNow()) + " — no goal set yet. Say “change my goal to …” to set one.";
-    return "You're at " + fmtLbs(weightNow()) + " — " + (d2 > 0 ? Math.abs(d2).toFixed(1) + " lbs above your " + fmtLbs(weightGoal()) + " goal" : d2 < 0 ? Math.abs(d2).toFixed(1) + " lbs past your " + fmtLbs(weightGoal()) + " goal" : "right on your " + fmtLbs(weightGoal()) + " goal") + ". Say “log my weight” whenever you weigh in.";
+    if (d2 == null) return "You're at " + fmtWeight(weightNow()) + " — no goal set yet. Say “change my goal to …” to set one.";
+    return "You're at " + fmtWeight(weightNow()) + " — " + (d2 > 0 ? fmtDiff(d2) + " " + unitLabel() + " above your " + fmtWeight(weightGoal()) + " goal" : d2 < 0 ? fmtDiff(d2) + " " + unitLabel() + " past your " + fmtWeight(weightGoal()) + " goal" : "right on your " + fmtWeight(weightGoal()) + " goal") + ". Say “log my weight” whenever you weigh in.";
   }
   if (t.indexOf("water") !== -1 && /(drank|drink|add|log|had)/.test(t) && !/^(how|what)/.test(t)) {
     var w = waterGlasses(), goal = store.goals.waterGoal || 8;
@@ -2836,7 +2923,7 @@ function computeReply(q) {
 }
 function genericCoachSummary() {
   var d = coachDay();
-  return "Here's where today stands: " + fmt(d.t.calories) + " of " + fmt(d.tgt) + " kcal eaten, " + Math.round(d.pLeft) + "g of protein left, water at " + waterGlasses() + " of " + (store.goals.waterGoal || 8) + " glasses, weight " + (weightNow() != null ? fmtLbs(weightNow()) : "not logged") + " with a " + (weightGoal() != null ? fmtLbs(weightGoal()) : "not set") + " goal. Ask me about any of it — “How much protein is in a banana?”, “What did I eat for lunch?”, “How did I do this week?” — or tell me “log my weight 152” or “change my goal to 145”.";
+  return "Here's where today stands: " + fmt(d.t.calories) + " of " + fmt(d.tgt) + " kcal eaten, " + Math.round(d.pLeft) + "g of protein left, water at " + waterGlasses() + " of " + (store.goals.waterGoal || 8) + " glasses, weight " + (weightNow() != null ? fmtWeight(weightNow()) : "not logged") + " with a " + (weightGoal() != null ? fmtWeight(weightGoal()) : "not set") + " goal. Ask me about any of it — “How much protein is in a banana?”, “What did I eat for lunch?”, “How did I do this week?” — or tell me “log my weight 152” or “change my goal to 145”.";
 }
 function coachContext() {
   var d = coachDay();
