@@ -343,3 +343,41 @@ def describe_food(description: str) -> dict:
             last_error = exc
             print(f"Gemini model {model} failed ({exc}) — trying next.", flush=True)
     raise RuntimeError(f"all Gemini models failed; last error: {last_error}")
+
+
+COACH_INSTRUCTION = (
+    "You are the coach inside a calorie-tracking app, answering the user directly. "
+    "Answer in plain words, 2-4 sentences, no markdown headings. Use ONLY the diary "
+    "numbers given below — never invent calories, weights, or foods. You cannot log, "
+    "change, or save anything; if asked to do that, say what to type instead "
+    "(e.g. 'log my weight 152'). Do not repeat the diary numbers back as a list; "
+    "answer the question."
+)
+
+
+def answer_coach(question: str, context: dict) -> str:
+    """Answer an open-ended coach question with Gemini, grounded in the user's
+    diary context. Raises AIUnavailable if there is no GOOGLE_API_KEY, and
+    RuntimeError if every model fails. Plain text out, not JSON."""
+    if not os.environ.get("GOOGLE_API_KEY"):
+        raise AIUnavailable("AI coach isn't set up on this server.")
+    from google import genai  # imported here so other tiers need no SDK
+
+    client = genai.Client(api_key=os.environ["GOOGLE_API_KEY"])
+    ctx = json.dumps(context or {}, indent=None)[:2000]
+    last_error = None
+    for model in MODEL_CANDIDATES:
+        try:
+            response = client.models.generate_content(
+                model=model,
+                contents=f"{COACH_INSTRUCTION}\n\nDiary context: {ctx}\n\nQuestion: {question}",
+                config={"max_output_tokens": 500},
+            )
+            text = (response.text or "").strip()
+            if not text:
+                raise ValueError("AI gave an empty reply")
+            return text
+        except Exception as exc:  # noqa: BLE001 — try the next model
+            last_error = exc
+            print(f"Gemini model {model} failed ({exc}) — trying next.", flush=True)
+    raise RuntimeError(f"all Gemini models failed; last error: {last_error}")

@@ -314,22 +314,26 @@ class AIFoodBody(BaseModel):
 _AI_FOOD_LIMIT = 30  # searches per user per hour
 _AI_FOOD_WINDOW = 3600  # seconds
 _ai_food_hits: dict = {}
+_ai_coach_hits: dict = {}
 
 
-def _check_ai_rate_limit(user_id: int, what: str = "search") -> None:
+def _check_ai_rate_limit(user_id: int, what: str = "search", bucket: dict | None = None) -> None:
     """Record one AI call for this user; 429 when over the hourly cap.
 
     One shared hourly bucket covers searches and scans alike — both burn
-    the same Gemini quota, and the app has a single account anyway."""
+    the same Gemini quota, and the app has a single account anyway. Coach
+    questions get their own bucket so chatting can't starve scans/searches."""
+    if bucket is None:
+        bucket = _ai_food_hits
     now = time.time()
-    hits = [t for t in _ai_food_hits.get(user_id, []) if now - t < _AI_FOOD_WINDOW]
+    hits = [t for t in bucket.get(user_id, []) if now - t < _AI_FOOD_WINDOW]
     if len(hits) >= _AI_FOOD_LIMIT:
         raise HTTPException(
             status_code=429,
             detail=f"Slow down — you've hit the AI {what} limit for this hour.",
         )
     hits.append(now)
-    _ai_food_hits[user_id] = hits
+    bucket[user_id] = hits
 
 
 @app.post("/ai-food")
@@ -353,6 +357,31 @@ def ai_food(body: AIFoodBody, user=Depends(current_user)) -> dict:
         # stays private): a bare "couldn't work that one out" is useless
         # for diagnosing a dead model, a bad key, or an empty quota.
         raise HTTPException(status_code=502, detail=f"The AI couldn't work that one out ({str(exc)[:200]}).")
+
+
+class CoachAskBody(BaseModel):
+    question: str
+    context: dict = {}
+
+
+@app.post("/coach-ask")
+def coach_ask(body: CoachAskBody, user=Depends(current_user)) -> dict:
+    """Coach questions the on-device engine can't answer: ask Gemini, grounded
+    in the diary context the app sends along. Login-only, own rate bucket
+    (30/hour) so chatting can't starve scans or food search."""
+    question = " ".join((body.question or "").split())
+    if len(question) < 3:
+        raise HTTPException(status_code=400, detail="Ask the coach something first.")
+    if len(question) > 500:
+        raise HTTPException(status_code=400, detail="Keep the question under 500 characters.")
+    _check_ai_rate_limit(user.id, "coach question", _ai_coach_hits)
+    try:
+        return {"answer": ai_service.answer_coach(question, body.context or {})}
+    except ai_service.AIUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001
+        print(f"AI coach failed: {exc}", flush=True)
+        raise HTTPException(status_code=502, detail=f"The AI couldn't answer that ({str(exc)[:200]}).")
 
 
 def _should_persist_barcode(result: dict) -> bool:
