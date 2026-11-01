@@ -2247,6 +2247,22 @@ function gramsFor(food, qty, unit) {
     default: return g;
   }
 }
+/* Convert an amount in grams back into a unit's quantity, so switching units
+   keeps the same amount instead of collapsing it: 1 serving of crackers is
+   14g, so tapping "grams" must show 14, not 1. */
+function qtyForUnit(grams, unit, food) {
+  var per;
+  switch (unit) {
+    case "g": return Math.max(0, Math.round(grams));
+    case "oz": per = 28.35; break;
+    case "cup": per = food.cup_g || food.serving_g || 100; break;
+    case "tbsp": per = 15; break;
+    case "serving": per = food.serving_g || 100; break;
+    default: per = 1;
+  }
+  var q = grams / per;
+  return Math.max(0, Math.round(q * 100) / 100);
+}
 function openPortion(food, opts) {
   opts = opts || {};
   pe = { food: food, qty: 1, unit: "serving", mode: opts.entry ? "edit" : "add", entryId: opts.entry ? opts.entry.id : null, meal: opts.meal || chosenMeal || "dinner" };
@@ -2259,7 +2275,13 @@ function openPortion(food, opts) {
     var b = document.createElement("button");
     b.textContent = u.label;
     b.classList.toggle("on", u.id === pe.unit);
-    b.addEventListener("click", function () { pe.unit = u.id; syncPortion(); });
+    b.addEventListener("click", function () {
+      var grams = gramsFor(pe.food, pe.qty, pe.unit);
+      pe.unit = u.id;
+      pe.qty = qtyForUnit(grams, pe.unit, pe.food);
+      document.getElementById("peQty").value = pe.qty;
+      syncPortion();
+    });
     uw.appendChild(b);
   });
   $("#peQty").value = pe.qty;
