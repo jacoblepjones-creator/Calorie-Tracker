@@ -1139,8 +1139,9 @@
 "use strict";
 /* Cal AI — real app, redesign UI.
    Data layer is the real backend (login + /diary sync + /foods + /barcode +
-   /analyze-meal). The Coach and AI Edit below compute on-device from diary
-   data — they never call an AI model. */
+   /analyze-meal). The Coach answers some questions with the AI (/coach-ask),
+   and AI Edit calls the AI too (/ai-edit) — falling back to the on-device
+   parser when the AI is down. */
 var $ = function (s) { return document.querySelector(s); };
 var $$ = function (s) { return Array.prototype.slice.call(document.querySelectorAll(s)); };
 var fmt = function (n) { return Math.round(n).toLocaleString("en-US"); };
@@ -2111,7 +2112,7 @@ $$(".macro-in").forEach(function (inp) {
   inp.addEventListener("input", apply);
   inp.addEventListener("change", function () { apply(); renderPortion(); });
 });
-function applyScanAiEdit(rawText) {
+function applyScanAiEditLocal(rawText) {
   var text = (rawText || "").trim();
   if (!text) return;
   var result = parseAICorrection(text);
@@ -2133,6 +2134,42 @@ function applyScanAiEdit(rawText) {
     $("#scanAiInput").value = "";
     toast("AI Edit applied — scan updated");
   }, 650);
+}
+/* Real AI Edit: same box, but the fix goes to Gemini (/ai-edit) like
+   "Describe it to AI" does — it understands any food, not just the dozen
+   in the on-device table. The AI returns the full corrected list; the
+   delta vs the original scan totals becomes the new scanAiDelta (set, not
+   added, so chained edits don't double-count — the prior notes ride along
+   so the AI knows what's already fixed). When the AI is down, fall back
+   to the on-device parser above. */
+async function applyScanAiEdit(rawText) {
+  var text = (rawText || "").trim();
+  if (!text) return;
+  var items = ((lastResult && lastResult.items) || []).map(function (it) {
+    return { name: it.detected_name, weight_g: it.estimated_weight_g || 0, calories: it.calories || 0, protein: it.protein_g || 0, carbs: it.carbs_g || 0, fat: it.fat_g || 0 };
+  });
+  if (!items.length) { applyScanAiEditLocal(text); return; }
+  var status = $("#scanAiStatus"), btn = $("#scanAiApply");
+  status.textContent = "Asking the AI…";
+  btn.disabled = true;
+  try {
+    var res = await api("/ai-edit", { method: "POST", body: JSON.stringify({ items: items, text: text, prior_notes: scanAiNotes }) });
+    var nt = { cal: 0, p: 0, c: 0, f: 0 };
+    (res.items || []).forEach(function (it) { nt.cal += it.calories || 0; nt.p += it.protein || 0; nt.c += it.carbs || 0; nt.f += it.fat || 0; });
+    var delta = { cal: nt.cal - BASE.cal, p: nt.p - BASE.p, c: nt.c - BASE.c, f: nt.f - BASE.f };
+    scanAiDelta = delta;
+    var note = (res.note || "Updated").trim();
+    scanAiNotes.push("✨ " + note);
+    addAiLog($("#scanAiLog"), { changes: [{ label: "✨ " + note, delta: delta }], total: delta });
+    renderPortion();
+    status.textContent = "Done — numbers updated. " + fmtDelta(delta) + ".";
+    $("#scanAiInput").value = "";
+    toast("AI Edit applied — scan updated");
+    btn.disabled = false;
+  } catch (err) {
+    btn.disabled = false;
+    applyScanAiEditLocal(text);
+  }
 }
 $("#scanAiForm").addEventListener("submit", function (e) { e.preventDefault(); applyScanAiEdit($("#scanAiInput").value); });
 $$("#scanAiChips .ai-chip").forEach(function (chip) {
@@ -2447,7 +2484,7 @@ $("#editName").addEventListener("change", function () {
   $("#editF").value = Math.round(f.fat * k);
   toast("Macros updated to match " + f.name + ".");
 });
-function applyEditAiEdit(rawText) {
+function applyEditAiEditLocal(rawText) {
   var text = (rawText || "").trim();
   if (!text) return;
   var result = parseAICorrection(text);
@@ -2474,6 +2511,39 @@ function applyEditAiEdit(rawText) {
     $("#editAiInput").value = "";
     toast("AI Edit filled in — tap Save to keep it");
   }, 650);
+}
+/* Real AI Edit for a logged entry: the fix goes to Gemini (/ai-edit), which
+   returns the corrected numbers — the form fills in from those. Same
+   on-device fallback as the scan side when the AI is down. */
+async function applyEditAiEdit(rawText) {
+  var text = (rawText || "").trim();
+  if (!text || !editing) return;
+  var status = $("#editAiStatus"), btn = $("#editAiApply");
+  var en = editing.entry;
+  var items = [{ name: en.title, weight_g: en.grams || 0, calories: en.calories || 0, protein: en.protein || 0, carbs: en.carbs || 0, fat: en.fat || 0 }];
+  status.textContent = "Asking the AI…";
+  btn.disabled = true;
+  try {
+    var res = await api("/ai-edit", { method: "POST", body: JSON.stringify({ items: items, text: text }) });
+    var it = (res.items || [])[0];
+    if (!it) throw new Error("AI returned nothing");
+    var old = { cal: en.calories || 0, p: en.protein || 0, c: en.carbs || 0, f: en.fat || 0 };
+    $("#editName").value = it.name || en.title;
+    $("#editCal").value = Math.max(0, Math.round(it.calories));
+    $("#editP").value = Math.max(0, Math.round(it.protein));
+    $("#editC").value = Math.max(0, Math.round(it.carbs));
+    $("#editF").value = Math.max(0, Math.round(it.fat));
+    var delta = { cal: it.calories - old.cal, p: it.protein - old.p, c: it.carbs - old.c, f: it.fat - old.f };
+    var note = (res.note || "Updated").trim();
+    addAiLog($("#editAiLog"), { changes: [{ label: "✨ " + note, delta: delta }], total: delta });
+    status.textContent = "Done — check the numbers, then Save. " + fmtDelta(delta) + ".";
+    $("#editAiInput").value = "";
+    toast("AI Edit filled in — tap Save to keep it");
+    btn.disabled = false;
+  } catch (err) {
+    btn.disabled = false;
+    applyEditAiEditLocal(text);
+  }
 }
 $("#editAiForm").addEventListener("submit", function (e) { e.preventDefault(); applyEditAiEdit($("#editAiInput").value); });
 $$("#editAiChips .ai-chip").forEach(function (chip) {
