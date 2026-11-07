@@ -220,6 +220,20 @@ def _is_plausible(entry: dict) -> bool:
     return True
 
 
+# Open Food Facts product names come in the product's own language, so a
+# French-market product shows up as e.g. "CHOMPS PAËLLA DE POULET" (chicken
+# paella). Prefer the English name when the product has one recorded, and
+# keep a manual override for products that don't.
+_EN_NAME_OVERRIDES = {
+    "chomps paëlla de poulet": "Chomps Chicken Paella",
+}
+
+
+def _english_name(name: str) -> str:
+    """Map a barcode product name to American English when we know better."""
+    return _EN_NAME_OVERRIDES.get((name or "").strip().lower(), (name or "").strip())
+
+
 def _barcode_entry_to_food(entry: dict):
     """Convert one barcode product into the /foods shape (brand first), or
     None if it should be skipped (no name, implausible nutrition, curated
@@ -229,6 +243,7 @@ def _barcode_entry_to_food(entry: dict):
     name = (entry.get("name") or "").strip()
     if not name:
         return None
+    name = _english_name(name)
     if not _is_plausible(entry):
         return None
     brand = (entry.get("brand") or "").strip()
@@ -315,6 +330,7 @@ _AI_FOOD_LIMIT = 30  # searches per user per hour
 _AI_FOOD_WINDOW = 3600  # seconds
 _ai_food_hits: dict = {}
 _ai_coach_hits: dict = {}
+_ai_edit_hits: dict = {}
 
 
 def _check_ai_rate_limit(user_id: int, what: str = "search", bucket: dict | None = None) -> None:
@@ -384,6 +400,72 @@ def coach_ask(body: CoachAskBody, user=Depends(current_user)) -> dict:
         raise HTTPException(status_code=502, detail=f"The AI couldn't answer that ({str(exc)[:200]}).")
 
 
+class AIEditBody(BaseModel):
+    items: list = []
+    text: str = ""
+    prior_notes: list = []
+
+
+def _sanitize_edit_items(raw: list) -> list:
+    """Coerce the client's item list into the shape apply_ai_edit expects:
+    dicts with a name and non-negative numbers. Raises 400 on an empty or
+    unusable list — the AI has nothing to fix then."""
+    if not isinstance(raw, list) or not raw:
+        raise HTTPException(status_code=400, detail="Nothing to edit yet.")
+    if len(raw) > 12:
+        raise HTTPException(status_code=400, detail="Too many items to edit at once.")
+    out = []
+    for it in raw:
+        if not isinstance(it, dict) or not (it.get("name") or "").strip():
+            continue
+        vals = {}
+        for key in ("calories", "protein", "carbs", "fat"):
+            try:
+                vals[key] = max(0.0, float(it.get(key) or 0))
+            except (TypeError, ValueError):
+                vals[key] = 0.0
+        w = it.get("weight_g")
+        try:
+            weight_g = float(w) if w is not None and float(w) > 0 else None
+        except (TypeError, ValueError):
+            weight_g = None
+        out.append({
+            "name": (it.get("name") or "").strip(),
+            "weight_g": weight_g,
+            "calories": round(vals["calories"], 1),
+            "protein": round(vals["protein"], 1),
+            "carbs": round(vals["carbs"], 1),
+            "fat": round(vals["fat"], 1),
+            "quantity_label": (it.get("quantity_label") or "").strip() or None,
+        })
+    if not out:
+        raise HTTPException(status_code=400, detail="Nothing to edit yet.")
+    return out
+
+
+@app.post("/ai-edit")
+def ai_edit(body: AIEditBody, user=Depends(current_user)) -> dict:
+    """AI Edit: correct a scanned or logged meal in plain words, with the
+    real AI (same Gemini tiers as /ai-food). Login-only, own rate bucket
+    (30/hour) so edits can't starve scans or food search. When the AI is
+    down, the app falls back to its on-device parser instead of failing."""
+    text = " ".join((body.text or "").split())
+    if len(text) < 3:
+        raise HTTPException(status_code=400, detail="Say what to fix first.")
+    if len(text) > 300:
+        raise HTTPException(status_code=400, detail="Keep the fix under 300 characters.")
+    items = _sanitize_edit_items(body.items or [])
+    notes = [str(n) for n in (body.prior_notes or []) if str(n).strip()][:10]
+    _check_ai_rate_limit(user.id, "AI edit", _ai_edit_hits)
+    try:
+        return ai_service.apply_ai_edit(items, text, notes)
+    except ai_service.AIUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001
+        print(f"AI edit failed: {exc}", flush=True)
+        raise HTTPException(status_code=502, detail=f"The AI couldn't apply that fix ({str(exc)[:200]}).")
+
+
 def _should_persist_barcode(result: dict) -> bool:
     """Only cache lookups worth searching later. A nameless product with no
     nutrition at all ('Unknown product', all zeros) would pollute search with
@@ -439,7 +521,7 @@ def barcode_lookup(code: str, dbs=Depends(db.get_db)) -> dict:
         kj = nutr.get("energy_100g")
         per100 = round(kj / 4.184, 1) if kj else 0
     result = {
-        "name": product.get("product_name") or "Unknown product",
+        "name": _english_name(product.get("product_name_en") or product.get("product_name") or "Unknown product"),
         "brand": product.get("brands") or "",
         "kcal": per100,
         "protein": nutr.get("proteins_100g", 0) or 0,

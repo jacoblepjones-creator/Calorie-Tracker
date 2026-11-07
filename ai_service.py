@@ -381,3 +381,116 @@ def answer_coach(question: str, context: dict) -> str:
             last_error = exc
             print(f"Gemini model {model} failed ({exc}) — trying next.", flush=True)
     raise RuntimeError(f"all Gemini models failed; last error: {last_error}")
+
+
+# ---------------------------------------------------------------------------
+# AI Edit: the user corrects a logged or scanned meal in plain words
+# ("4 eggs, not 3", "no cheese", "add a slice of bread") and Gemini applies
+# the fix to the food list. Same model-fallback and parse-inside-the-try
+# discipline as describe_food: a model that returns bad JSON or impossible
+# numbers falls through to the next model instead of failing the edit.
+# ---------------------------------------------------------------------------
+AI_EDIT_INSTRUCTION = (
+    "You are fixing a food log. The foods below are what is currently logged, "
+    "with their calories and macros for the portion shown. The user corrects "
+    "them in plain words. Apply the correction: change a count or portion "
+    "(scale that food's calories and macros with it), add a food the user "
+    "mentions, remove one they say isn't there, or swap one for another. "
+    "Return the FULL corrected list as JSON — every food that stays, with its "
+    "corrected numbers. Keep names in American English. Do not invent foods "
+    "the user didn't mention. If the correction is unclear or matches "
+    "nothing, return the list unchanged. Output ONLY valid JSON."
+)
+
+AI_EDIT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "items": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "weight_g": {"type": "number"},
+                    "calories": {"type": "number"},
+                    "protein": {"type": "number"},
+                    "carbs": {"type": "number"},
+                    "fat": {"type": "number"},
+                    "quantity_label": {"type": "string"},
+                },
+                "required": ["name", "calories", "protein", "carbs", "fat"],
+            },
+        },
+        "note": {"type": "string"},
+    },
+    "required": ["items", "note"],
+}
+
+
+def _validate_edit_items(items) -> list:
+    """Reject unusable AI edit output: every item needs a name and sane
+    non-negative numbers. Raises ValueError so the caller falls through to
+    the next model."""
+    if not isinstance(items, list):
+        raise ValueError("AI returned no items array")
+    out = []
+    for it in items:
+        if not isinstance(it, dict) or not (it.get("name") or "").strip():
+            raise ValueError("AI returned an item with no name")
+        vals = {}
+        for key in ("calories", "protein", "carbs", "fat"):
+            v = it.get(key)
+            if v is None:
+                raise ValueError(f"AI omitted {key} for '{it.get('name')}'")
+            if float(v) < 0:
+                raise ValueError(f"AI gave a negative {key} for '{it.get('name')}'")
+            if key == "calories" and float(v) > 5000:
+                raise ValueError(f"AI gave impossible calories for '{it.get('name')}'")
+            vals[key] = round(float(v), 1)
+        w = it.get("weight_g")
+        out.append({
+            "name": (it.get("name") or "").strip(),
+            "weight_g": round(float(w), 1) if w is not None and float(w) > 0 else None,
+            "calories": vals["calories"],
+            "protein": vals["protein"],
+            "carbs": vals["carbs"],
+            "fat": vals["fat"],
+            "quantity_label": (it.get("quantity_label") or "").strip() or None,
+        })
+    return out
+
+
+def apply_ai_edit(items: list, text: str, prior_notes: list | None = None) -> dict:
+    """Apply a plain-words correction to logged foods with Gemini. Returns
+    {"items": [...corrected list...], "note": "<what changed>"}.
+    Raises AIUnavailable if there is no GOOGLE_API_KEY, and RuntimeError if
+    every model fails. The caller falls back to the on-device parser then."""
+    if not os.environ.get("GOOGLE_API_KEY"):
+        raise AIUnavailable("AI edit isn't set up on this server.")
+    from google import genai  # imported here so other tiers need no SDK
+
+    client = genai.Client(api_key=os.environ["GOOGLE_API_KEY"])
+    payload = {"items": items, "correction": text}
+    if prior_notes:
+        payload["already_applied"] = prior_notes
+    last_error = None
+    for model in MODEL_CANDIDATES:
+        try:
+            response = client.models.generate_content(
+                model=model,
+                contents=f"{AI_EDIT_INSTRUCTION}\n\n{json.dumps(payload)}",
+                config={
+                    "response_mime_type": "application/json",
+                    "response_schema": AI_EDIT_SCHEMA,
+                    "max_output_tokens": 800,
+                },
+            )
+            data = _extract_json(response.text or "")
+            return {
+                "items": _validate_edit_items(data.get("items")),
+                "note": (data.get("note") or "").strip(),
+            }
+        except Exception as exc:  # noqa: BLE001 — try the next model
+            last_error = exc
+            print(f"Gemini model {model} failed ({exc}) — trying next.", flush=True)
+    raise RuntimeError(f"all Gemini models failed; last error: {last_error}")
