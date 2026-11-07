@@ -1059,9 +1059,9 @@
 <section class="sheet" id="waterSheet" aria-label="Water goal">
   <div class="grab-zone" title="Drag down to close"><div class="grab"></div></div>
   <h2>Water goal</h2>
-  <p class="sub">Set your daily target — anywhere from 4 to 16 glasses (1–4 L). Going past it is fine: extra glasses still count.</p>
+  <p class="sub">Set your daily target — anywhere from 4 to 16 glasses (32–128 fl oz). Going past it is fine: extra glasses still count.</p>
   <div class="energy-row" style="border-bottom:0">
-    <div class="e-lab"><b>Daily goal</b><span id="waterGoalLiters">8 glasses · 2 L a day</span></div>
+    <div class="e-lab"><b>Daily goal</b><span id="waterGoalOz">8 glasses · 64 fl oz a day</span></div>
     <div class="mini-step"><button id="waterGoalMinus" aria-label="Decrease water goal">−</button><b id="waterGoalVal">8</b><button id="waterGoalPlus" aria-label="Increase water goal">+</button></div>
   </div>
   <div class="sheet-actions">
@@ -1401,7 +1401,7 @@ function renderMeals(day, key) {
 /* ---------- water ---------- */
 var WATER_GOAL_MIN = 4, WATER_GOAL_MAX = 16, WATER_MAX = 24;
 function waterGlasses() { return Math.round(getDay().waterOz / 8); }
-function liters(n) { return (n * 0.25).toFixed(2).replace(/\.?0+$/, ""); }
+function ounces(n) { return n * 8; }
 function renderWater() {
   var goal = store.goals.waterGoal || 8;
   var water = waterGlasses();
@@ -1420,7 +1420,7 @@ function renderWater() {
       row.appendChild(g);
     })(i);
   }
-  var label = water + " of " + goal + " glasses · " + liters(water) + " L";
+  var label = water + " of " + goal + " glasses · " + ounces(water) + " fl oz";
   if (water > goal) label += " · " + (water - goal) + " over goal";
   $("#waterLabel").textContent = label;
   $("#waterGoalBtn").textContent = "Goal " + goal + " glasses · Edit";
@@ -1429,7 +1429,7 @@ function renderWater() {
 }
 $("#waterAdd").addEventListener("click", function () {
   var d = getDay(), goal = store.goals.waterGoal || 8, water = waterGlasses();
-  if (water >= WATER_MAX) { toast("That's 6 L — plenty for one day"); return; }
+  if (water >= WATER_MAX) { toast("That's 192 fl oz — plenty for one day"); return; }
   d.waterOz = (water + 1) * 8; saveStore(); renderDiary();
   if (water + 1 === goal) toast("Water goal hit — nice");
   else if (water + 1 === goal + 1) toast("Past your goal — extra still counts");
@@ -1441,7 +1441,7 @@ $("#waterMinus").addEventListener("click", function () {
 function renderWaterGoal() {
   var goal = store.goals.waterGoal || 8;
   $("#waterGoalVal").textContent = goal;
-  $("#waterGoalLiters").textContent = goal + " glasses · " + liters(goal) + " L a day";
+  $("#waterGoalOz").textContent = goal + " glasses · " + ounces(goal) + " fl oz a day";
   $("#waterGoalMinus").disabled = goal <= WATER_GOAL_MIN;
   $("#waterGoalPlus").disabled = goal >= WATER_GOAL_MAX;
 }
@@ -2939,11 +2939,11 @@ function computeReply(q) {
   if (t.indexOf("water") !== -1 && /(drank|drink|add|log|had)/.test(t) && !/^(how|what)/.test(t)) {
     var w = waterGlasses(), goal = store.goals.waterGoal || 8;
     if (w < WATER_MAX) { getDay().waterOz = (w + 1) * 8; saveStore(); renderDiary(); w++; }
-    return { text: "Logged — that's " + w + " of " + goal + " glasses (" + liters(w) + " L)." + (w === goal ? " Goal hit — nice." : w > goal ? " Past your goal, and it still counts." : " " + (goal - w) + " to go."), toast: "Water: " + w + " of " + goal + " glasses" };
+    return { text: "Logged — that's " + w + " of " + goal + " glasses (" + ounces(w) + " fl oz)." + (w === goal ? " Goal hit — nice." : w > goal ? " Past your goal, and it still counts." : " " + (goal - w) + " to go."), toast: "Water: " + w + " of " + goal + " glasses" };
   }
   if (t.indexOf("water") !== -1) {
     var w2 = waterGlasses(), goal2 = store.goals.waterGoal || 8;
-    return "You've had " + w2 + " of " + goal2 + " glasses today (" + liters(w2) + " L of " + liters(goal2) + " L)" +
+    return "You've had " + w2 + " of " + goal2 + " glasses today (" + ounces(w2) + " fl oz of " + ounces(goal2) + " fl oz)" +
       (w2 >= goal2 ? " — goal already hit" + (w2 > goal2 ? ", and you're " + (w2 - goal2) + " past it" : "") + "." : " — " + (goal2 - w2) + " more to hit your goal.");
   }
   if ((t.indexOf("calorie") !== -1 || t.indexOf("kcal") !== -1 || t.indexOf("protein") !== -1 || t.indexOf("carbs") !== -1 || t.indexOf("fat") !== -1) && (t.indexOf(" in ") !== -1 || t.indexOf(" of ") !== -1)) {
