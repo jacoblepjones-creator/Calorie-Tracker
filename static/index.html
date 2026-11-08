@@ -1029,7 +1029,7 @@
   <div class="energy-row" style="border-bottom:0">
     <div class="e-lab"><b>Height &amp; age</b><span>For the resting estimate</span></div>
     <div style="display:flex;gap:8px">
-      <input id="energyHeight" type="number" min="0" step="1" placeholder="Height cm" style="width:104px">
+      <input id="energyHeight" type="number" min="0" step="1" placeholder="Height in" style="width:104px">
       <input id="energyAge" type="number" min="0" step="1" placeholder="Age" style="width:76px">
     </div>
   </div>
@@ -1664,7 +1664,7 @@ function renderEnergy() {
   $("#protGoalVal").textContent = g.protein + "g";
   $("#carbGoalVal").textContent = g.carbs + "g";
   $("#fatGoalVal").textContent = g.fat + "g";
-  $("#energyHeight").value = g.heightCm || "";
+  $("#energyHeight").value = g.heightCm ? Math.round(g.heightCm / 2.54) : "";
   $("#energyAge").value = g.age || "";
   $$("#modePills button").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-mode") === g.mode); });
 }
@@ -1686,7 +1686,7 @@ eStep("#fatGoalPlus", function () { store.goals.fat += 5; });
 eStep("#fatGoalMinus", function () { store.goals.fat = Math.max(10, store.goals.fat - 5); });
 $("#energyHeight").addEventListener("change", function (ev) {
   var v = parseInt(ev.target.value, 10);
-  store.goals.heightCm = isNaN(v) ? null : v; saveStore(); renderEnergy(); renderDiary();
+  store.goals.heightCm = isNaN(v) ? null : Math.round(v * 2.54); saveStore(); renderEnergy(); renderDiary();
 });
 $("#energyAge").addEventListener("change", function (ev) {
   var v = parseInt(ev.target.value, 10);
