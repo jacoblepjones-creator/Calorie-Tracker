@@ -1980,6 +1980,10 @@ function showScanStage(which) {
 function openScan(meal) {
   chosenMeal = meal || "dinner"; chosenFile = null; lastResult = null; photoURL = "";
   unit = "g"; amount = 100;
+  /* Wake the free server while he picks a photo: it sleeps after 15 min
+     idle, and a cold Analyze tap can fail in Safari with "Load failed"
+     before Render finishes waking it. */
+  fetch("/health", { cache: "no-store" }).catch(function () {});
   document.getElementById("photo-camera").value = "";
   document.getElementById("photo-gallery").value = "";
   var prev = $("#scanPreviewImg"); prev.style.display = "none"; prev.src = "";
@@ -2028,13 +2032,25 @@ $("#analyzeBtn").addEventListener("click", async function () {
   }, 250);
   var form = new FormData();
   form.append("image", chosenFile);
-  try {
+  async function analyzeOnce() {
     var resp = await fetch("/analyze-meal", { method: "POST", body: form, headers: { "Authorization": "Bearer " + authToken } });
     if (!resp.ok) {
       var d = await resp.json().catch(function () { return {}; });
       throw new Error(d.detail || ("Server error " + resp.status));
     }
-    lastResult = await resp.json();
+    return resp.json();
+  }
+  try {
+    try {
+      lastResult = await analyzeOnce();
+    } catch (errNet) {
+      if (!(errNet instanceof TypeError)) throw errNet;
+      /* Network-level failure (Safari: "Load failed") — usually the free
+         server still waking up. The first tap woke it; try once more. */
+      stepEl.textContent = "Waking the server — trying again…";
+      await new Promise(function (r) { setTimeout(r, 2500); });
+      lastResult = await analyzeOnce();
+    }
     clearInterval(stageTimer); stageTimer = null; setP(100);
     setTimeout(showScanResults, 350);
   } catch (err2) {
