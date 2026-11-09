@@ -552,8 +552,18 @@
 .scan-alt{display:flex;gap:10px;margin-bottom:4px}
 .scan-alt button{flex:1;border:1.5px solid var(--line);background:var(--card);color:var(--ink);border-radius:12px;padding:11px;font-weight:600;cursor:pointer;font-family:inherit}
 .scan-items{margin:10px 0 4px}
-.scan-item{display:flex;align-items:center;gap:10px;padding:10px 2px;border-bottom:1px solid var(--line)}
+.scan-item{display:flex;align-items:center;gap:10px;padding:10px 2px;border-bottom:1px solid var(--line);cursor:pointer}
 .scan-item:last-child{border-bottom:none}
+.scan-item:active{background:var(--card-2)}
+.scan-item .s-main{flex:1;min-width:0}
+.scan-item .s-name{display:block;font-weight:600;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.scan-item .s-sub{display:block;font-size:12px;color:var(--ink-2)}
+.scan-item .s-cal{font-family:"Sora";font-weight:700;font-size:14.5px;flex:none;margin-left:auto;text-align:right;white-space:nowrap}
+.scan-item-edit{padding:12px;background:var(--card-2);border-radius:14px;margin:4px 0 10px}
+.scan-item-edit .edit-grid{margin-top:10px}
+.scan-item-edit .sie-actions{display:flex;gap:8px;margin-top:10px}
+.scan-item-edit .sie-save{flex:1;border:none;background:var(--green);color:#fff;font-weight:700;border-radius:12px;padding:12px;font-size:15px;cursor:pointer;font-family:inherit}
+.scan-item-edit .sie-cancel{flex:1;border:1.5px solid var(--line);background:var(--card);color:var(--ink);font-weight:700;border-radius:12px;padding:12px;font-size:15px;cursor:pointer;font-family:inherit}
 .barcode-wrap{position:relative;border-radius:16px;overflow:hidden;background:#111;margin-bottom:12px;display:none}
 .barcode-wrap.on{display:block}
 .barcode-wrap video{width:100%;display:block;min-height:220px;object-fit:cover}
@@ -869,7 +879,7 @@
   </div>
   <div id="resultStage" hidden>
     <h2>Looks like…</h2>
-    <p class="sub">Check the portion, tap any number to fix it, then add it.</p>
+    <p class="sub">Tap an ingredient to fix its numbers, or tap any total — then add it.</p>
     <div class="scan-photo"><img id="resultPhotoImg" src="" alt="Scanned meal" /></div>
     <div class="scan-items" id="scanItems"></div>
     <div class="result-head">
@@ -2059,28 +2069,107 @@ $("#analyzeBtn").addEventListener("click", async function () {
     showScanError("Couldn't analyze the photo: " + err2.message + " — try again.");
   }
 });
+/* Scan-item rows: one line each — name truncates, calories pinned right.
+   Tap a row to edit that one ingredient (weight, calories, macros); the
+   meal totals recalculate from the corrected items. */
+function renderScanItems() {
+  var items = (lastResult && lastResult.items) || [];
+  var box = $("#scanItems"); box.innerHTML = "";
+  items.forEach(function (it, i) {
+    var row = document.createElement("div");
+    row.className = "scan-item";
+    row.setAttribute("role", "button");
+    row.setAttribute("tabindex", "0");
+    row.setAttribute("aria-label", "Edit " + (it.detected_name || "item"));
+    row.innerHTML = '<span class="s-main"><span class="s-name">' + esc(it.detected_name) + (it.verification_status === "verified" ? '<span class="verified">✓</span>' : "") + '</span>' +
+      '<span class="s-sub">' + fmt(it.estimated_weight_g || 0) + " g" + (it.estimated_cups ? " · " + r1(it.estimated_cups) + " cups" : "") + "</span></span>" +
+      '<span class="s-cal">' + fmt(it.calories || 0) + "</span>";
+    row.addEventListener("click", function () { toggleScanItemEdit(i); });
+    row.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggleScanItemEdit(i); } });
+    box.appendChild(row);
+  });
+}
+function recomputeScanBase() {
+  var items = (lastResult && lastResult.items) || [];
+  var tg = 0, tc = 0, tp = 0, tc2 = 0, tf = 0, tcu = 0;
+  items.forEach(function (it) { tg += it.estimated_weight_g || 0; tc += it.calories || 0; tp += it.protein_g || 0; tc2 += it.carbs_g || 0; tf += it.fat_g || 0; tcu += it.estimated_cups || 0; });
+  BASE = { g: tg > 0 ? tg : 100, cal: tc, p: tp, c: tc2, f: tf, cups: tcu };
+}
+var scanEditIdx = -1;
+function closeScanItemEdit() {
+  var p = document.getElementById("scanItemEdit"); if (p) p.remove();
+  scanEditIdx = -1;
+}
+function toggleScanItemEdit(i) {
+  if (scanEditIdx === i) { closeScanItemEdit(); return; }
+  closeScanItemEdit();
+  var items = (lastResult && lastResult.items) || [];
+  var it = items[i]; if (!it) return;
+  scanEditIdx = i;
+  var box = $("#scanItems");
+  var rows = box.querySelectorAll(".scan-item");
+  var panel = document.createElement("div");
+  panel.className = "scan-item-edit";
+  panel.id = "scanItemEdit";
+  panel.innerHTML =
+    '<label class="field name-field"><span class="f-lab">Name</span><input id="sieName" type="text" autocomplete="off" /></label>' +
+    '<div class="edit-grid">' +
+    '<label class="field"><span class="f-lab">Weight</span><span class="f-in"><input id="sieG" type="number" inputmode="decimal" min="0" step="1" /><i>g</i></span></label>' +
+    '<label class="field"><span class="f-lab">Calories</span><span class="f-in"><input id="sieCal" type="number" inputmode="numeric" min="0" step="1" /><i>kcal</i></span></label>' +
+    '<label class="field"><span class="f-lab" style="color:var(--coral)">Protein</span><span class="f-in"><input id="sieP" type="number" inputmode="decimal" min="0" step="1" /><i>g</i></span></label>' +
+    '<label class="field"><span class="f-lab" style="color:#9A6E06">Carbs</span><span class="f-in"><input id="sieC" type="number" inputmode="decimal" min="0" step="1" /><i>g</i></span></label>' +
+    '<label class="field"><span class="f-lab" style="color:var(--berry)">Fat</span><span class="f-in"><input id="sieF" type="number" inputmode="decimal" min="0" step="1" /><i>g</i></span></label>' +
+    '</div>' +
+    '<div class="sie-actions"><button class="sie-save" id="sieSave" type="button">Save item</button><button class="sie-cancel" id="sieCancel" type="button">Cancel</button></div>';
+  if (rows[i] && rows[i].nextSibling) box.insertBefore(panel, rows[i].nextSibling);
+  else box.appendChild(panel);
+  $("#sieName").value = it.detected_name || "";
+  $("#sieG").value = Math.round(it.estimated_weight_g || 0);
+  $("#sieCal").value = Math.round(it.calories || 0);
+  $("#sieP").value = Math.round(it.protein_g || 0);
+  $("#sieC").value = Math.round(it.carbs_g || 0);
+  $("#sieF").value = Math.round(it.fat_g || 0);
+  $("#sieSave").addEventListener("click", function () { saveScanItemEdit(i); });
+  $("#sieCancel").addEventListener("click", function () { closeScanItemEdit(); });
+}
+function numOr(v, fb) { var n = parseFloat(v); return (isNaN(n) || n < 0) ? fb : n; }
+function saveScanItemEdit(i) {
+  var items = (lastResult && lastResult.items) || [];
+  var it = items[i]; if (!it) return;
+  var name = ($("#sieName").value || "").trim();
+  var g = numOr($("#sieG").value, it.estimated_weight_g || 0);
+  var oldG = it.estimated_weight_g || 0;
+  if (name) it.detected_name = name;
+  it.estimated_weight_g = Math.round(g);
+  if (oldG > 0 && it.estimated_cups) it.estimated_cups = it.estimated_cups * g / oldG;
+  it.calories = Math.round(numOr($("#sieCal").value, it.calories || 0));
+  it.protein_g = numOr($("#sieP").value, it.protein_g || 0);
+  it.carbs_g = numOr($("#sieC").value, it.carbs_g || 0);
+  it.fat_g = numOr($("#sieF").value, it.fat_g || 0);
+  /* Totals rebuild from the corrected items; the per-gram rates reseed, so
+     a portion change afterwards still scales from your fix. Any AI-edit
+     delta stays applied on top, exactly as it does across portion changes. */
+  recomputeScanBase();
+  seedPer();
+  closeScanItemEdit();
+  renderScanItems();
+  renderPortion();
+  toast("Item updated — totals recalculated");
+}
 function showScanResults() {
   $("#scanPhoto").classList.remove("analyzing");
   var items = (lastResult && lastResult.items) || [];
   showScanStage("result");
   $("#resultPhotoImg").src = photoURL;
   $("#scanMealTitle").textContent = (lastResult && lastResult.meal_title) || "Meal";
+  scanEditIdx = -1;
   var box = $("#scanItems"); box.innerHTML = "";
   if (!items.length) {
     box.innerHTML = '<p style="color:var(--ink-2);font-size:14px;padding:6px 2px">No food detected in this photo — try a clearer shot of the meal.</p>';
     BASE = { g: 100, cal: 0, p: 0, c: 0, f: 0, cups: 0 };
   } else {
-    var tg = 0, tc = 0, tp = 0, tc2 = 0, tf = 0, tcu = 0;
-    items.forEach(function (it) {
-      tg += it.estimated_weight_g || 0; tc += it.calories || 0; tp += it.protein_g || 0; tc2 += it.carbs_g || 0; tf += it.fat_g || 0; tcu += it.estimated_cups || 0;
-      var row = document.createElement("div");
-      row.className = "scan-item";
-      row.innerHTML = '<span class="s-main"><span class="s-name">' + esc(it.detected_name) + (it.verification_status === "verified" ? '<span class="verified">✓</span>' : "") + '</span>' +
-        '<span class="s-sub">' + fmt(it.estimated_weight_g || 0) + " g" + (it.estimated_cups ? " · " + r1(it.estimated_cups) + " cups" : "") + "</span></span>" +
-        '<span class="s-cal">' + fmt(it.calories || 0) + "</span>";
-      box.appendChild(row);
-    });
-    BASE = { g: tg > 0 ? tg : 100, cal: tc, p: tp, c: tc2, f: tf, cups: tcu };
+    recomputeScanBase();
+    renderScanItems();
   }
   unit = "g"; amount = Math.max(1, Math.round(BASE.g));
   seedPer();
