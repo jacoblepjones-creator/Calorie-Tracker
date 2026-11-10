@@ -561,6 +561,8 @@
 .scan-item .s-cal{font-family:"Sora";font-weight:700;font-size:14.5px;flex:none;margin-left:auto;text-align:right;white-space:nowrap}
 .scan-item-edit{padding:12px;background:var(--card-2);border-radius:14px;margin:4px 0 10px}
 .scan-item-edit .edit-grid{margin-top:10px}
+.scan-item-edit .sie-ai{margin-top:10px}
+.scan-item-edit .sie-ai .ai-input-row{margin-top:0}
 .scan-item-edit .sie-actions{display:flex;gap:8px;margin-top:10px}
 .scan-item-edit .sie-save{flex:1;border:none;background:var(--green);color:#fff;font-weight:700;border-radius:12px;padding:12px;font-size:15px;cursor:pointer;font-family:inherit}
 .scan-item-edit .sie-cancel{flex:1;border:1.5px solid var(--line);background:var(--card);color:var(--ink);font-weight:700;border-radius:12px;padding:12px;font-size:15px;cursor:pointer;font-family:inherit}
@@ -2120,6 +2122,10 @@ function toggleScanItemEdit(i) {
     '<label class="field"><span class="f-lab" style="color:#9A6E06">Carbs</span><span class="f-in"><input id="sieC" type="number" inputmode="decimal" min="0" step="1" /><i>g</i></span></label>' +
     '<label class="field"><span class="f-lab" style="color:var(--berry)">Fat</span><span class="f-in"><input id="sieF" type="number" inputmode="decimal" min="0" step="1" /><i>g</i></span></label>' +
     '</div>' +
+    '<div class="sie-ai"><form class="ai-input-row" id="sieAiForm">' +
+    '<input id="sieAiInput" type="text" placeholder="Ask AI to fix this one — e.g. 200g, not 150g" autocomplete="off" aria-label="Ask AI to fix this ingredient" />' +
+    '<button class="ai-apply" id="sieAiApply" type="submit">Fix it</button></form>' +
+    '<div class="ai-status" id="sieAiStatus" aria-live="polite"></div></div>' +
     '<div class="sie-actions"><button class="sie-save" id="sieSave" type="button">Save item</button><button class="sie-cancel" id="sieCancel" type="button">Cancel</button></div>';
   if (rows[i] && rows[i].nextSibling) box.insertBefore(panel, rows[i].nextSibling);
   else box.appendChild(panel);
@@ -2131,6 +2137,56 @@ function toggleScanItemEdit(i) {
   $("#sieF").value = Math.round(it.fat_g || 0);
   $("#sieSave").addEventListener("click", function () { saveScanItemEdit(i); });
   $("#sieCancel").addEventListener("click", function () { closeScanItemEdit(); });
+  $("#sieAiForm").addEventListener("submit", function (e) { e.preventDefault(); applyScanItemAiEdit(i); });
+}
+/* AI Fix it for one ingredient: same /ai-edit as the whole-meal card, but
+   sent just this item, so the AI corrects only it and the meal totals
+   recalculate from the fixed item. Prior notes ride along so a fix the
+   whole-meal AI Edit already made doesn't get counted twice. If the AI is
+   down there is no on-device fallback for a single item — the number
+   fields right above are the fallback, so say so plainly. */
+async function applyScanItemAiEdit(i) {
+  var items = (lastResult && lastResult.items) || [];
+  var it = items[i]; if (!it) return;
+  var input = $("#sieAiInput"), status = $("#sieAiStatus"), btn = $("#sieAiApply");
+  var text = (input.value || "").trim();
+  if (!text) { status.textContent = "Type what the AI got wrong about this one first."; return; }
+  status.textContent = "Asking the AI…";
+  btn.disabled = true;
+  try {
+    var res = await api("/ai-edit", { method: "POST", body: JSON.stringify({ items: [{ name: it.detected_name, weight_g: it.estimated_weight_g || 0, calories: it.calories || 0, protein: it.protein_g || 0, carbs: it.carbs_g || 0, fat: it.fat_g || 0 }], text: text, prior_notes: scanAiNotes }) });
+    var fixed = res.items || [];
+    if (!fixed.length) throw new Error("empty result");
+    var first = fixed[0];
+    var oldG = it.estimated_weight_g || 0;
+    if ((first.name || "").trim()) it.detected_name = first.name.trim();
+    if (first.weight_g) {
+      it.estimated_weight_g = Math.round(first.weight_g);
+      if (oldG > 0 && it.estimated_cups) it.estimated_cups = it.estimated_cups * first.weight_g / oldG;
+    }
+    it.calories = Math.round(first.calories || 0);
+    it.protein_g = first.protein || 0;
+    it.carbs_g = first.carbs || 0;
+    it.fat_g = first.fat || 0;
+    /* If the AI split this into extra items (e.g. "there's also bread"),
+       keep them as their own rows after this one. */
+    for (var k = 1; k < fixed.length; k++) {
+      items.splice(i + k, 0, { detected_name: fixed[k].name, estimated_weight_g: Math.round(fixed[k].weight_g || 0), estimated_cups: 0, calories: Math.round(fixed[k].calories || 0), protein_g: fixed[k].protein || 0, carbs_g: fixed[k].carbs || 0, fat_g: fixed[k].fat || 0 });
+    }
+    var note = (res.note || "Updated").trim();
+    scanAiNotes.push("✨ " + note);
+    recomputeScanBase();
+    seedPer();
+    unit = "g"; amount = Math.max(1, Math.round(BASE.g));
+    $$("#unitRow button").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-unit") === "g"); });
+    closeScanItemEdit();
+    renderScanItems();
+    renderPortion();
+    toast("AI fixed it — totals recalculated");
+  } catch (err) {
+    btn.disabled = false;
+    status.textContent = "AI couldn't reach it — type the numbers in above instead.";
+  }
 }
 function numOr(v, fb) { var n = parseFloat(v); return (isNaN(n) || n < 0) ? fb : n; }
 function saveScanItemEdit(i) {
@@ -2148,9 +2204,14 @@ function saveScanItemEdit(i) {
   it.fat_g = numOr($("#sieF").value, it.fat_g || 0);
   /* Totals rebuild from the corrected items; the per-gram rates reseed, so
      a portion change afterwards still scales from your fix. Any AI-edit
-     delta stays applied on top, exactly as it does across portion changes. */
+     delta stays applied on top, exactly as it does across portion changes.
+     Portion resets to the full corrected meal: if the fix changed the
+     meal's weight, the old gram amount would no longer be the whole meal,
+     and the totals would stop matching the rows above. */
   recomputeScanBase();
   seedPer();
+  unit = "g"; amount = Math.max(1, Math.round(BASE.g));
+  $$("#unitRow button").forEach(function (b) { b.classList.toggle("on", b.getAttribute("data-unit") === "g"); });
   closeScanItemEdit();
   renderScanItems();
   renderPortion();
