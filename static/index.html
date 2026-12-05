@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Cal AI — Nutrition Journal</title>
-<link rel="manifest" href="/static/manifest.json?v=25">
-<link rel="icon" type="image/png" href="/static/icon-180.png?v=25">
-<link rel="apple-touch-icon" href="/static/icon-180.png?v=25">
+<link rel="manifest" href="/static/manifest.json?v=26">
+<link rel="icon" type="image/png" href="/static/icon-180.png?v=26">
+<link rel="apple-touch-icon" href="/static/icon-180.png?v=26">
 <meta name="theme-color" content="#5A7D2C">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -794,6 +794,55 @@
   }
   .auth-card input:focus { border-color: var(--emerald); }
   #auth-err { display: none; background: var(--danger-soft); color: var(--danger); padding: 10px 12px; border-radius: 10px; font-size: 0.84rem; font-weight: 600; margin-bottom: 10px; }
+
+  /* ---------- Final polish layer ---------- */
+  html { -webkit-text-size-adjust: 100%; scroll-behavior: smooth; }
+  body { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; text-rendering: optimizeLegibility; overscroll-behavior-y: none; }
+  ::selection { background: var(--emerald-soft); color: var(--ink); }
+  button, [role="button"], .nav, .surf2 { transition: transform .16s cubic-bezier(.2,.8,.3,1), background-color .2s ease, box-shadow .2s ease, opacity .2s ease; }
+  button:not(:disabled):active, .nav:active { transform: scale(.965); }
+  button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, [tabindex]:focus-visible {
+    outline: 2px solid var(--emerald); outline-offset: 2px; border-radius: 12px;
+  }
+  input, textarea, select { transition: border-color .2s ease, box-shadow .2s ease, background-color .2s ease; }
+  input:focus, textarea:focus, select:focus { box-shadow: 0 0 0 4px var(--emerald-soft); }
+  input::placeholder, textarea::placeholder { color: var(--subtle); }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .tnum, [class*="tnum"] { font-variant-numeric: tabular-nums; }
+  img { max-width: 100%; }
+
+  /* Slim themed scrollbars */
+  * { scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 99px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+
+  /* Soft entrance for cards and lists */
+  @keyframes polish-rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  .view > *, #view-today > *, #view-calendar > *, #view-progress > *, #view-search > * { animation: polish-rise .45s cubic-bezier(.2,.8,.3,1) both; }
+  #view-today > *:nth-child(2), #view-progress > *:nth-child(2), #view-search > *:nth-child(2) { animation-delay: .05s; }
+  #view-today > *:nth-child(3), #view-progress > *:nth-child(3), #view-search > *:nth-child(3) { animation-delay: .1s; }
+  #view-today > *:nth-child(4), #view-progress > *:nth-child(4) { animation-delay: .15s; }
+  #view-today > *:nth-child(5), #view-progress > *:nth-child(5) { animation-delay: .2s; }
+
+  /* Gentle card hover on pointer devices */
+  @media (hover: hover) {
+    .surf:hover, .surf2:hover { box-shadow: var(--shadow); }
+    button:not(:disabled):hover { filter: brightness(1.04); }
+  }
+
+  /* Sheets: tidy overscroll + scrim blur */
+  [id$="-sheet"], #sheet { overscroll-behavior: contain; }
+  #scrim { backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
+
+  /* Narrow phones */
+  @media (max-width: 360px) {
+    h1, #hdr-title { font-size: 1.5rem !important; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
+  }
 </style>
 </head>
 <body>
@@ -804,7 +853,7 @@
 <div id="auth-screen">
   <div class="auth-card">
     <div class="auth-brand">
-      <img src="/static/icon-180.png?v=25" alt="Cal AI">
+      <img src="/static/icon-180.png?v=26" alt="Cal AI">
       <h1 class="serif">Cal <em>AI</em></h1>
     </div>
     <p>Mindful nutrition, streaks &amp; cloud sync.</p>
@@ -1211,9 +1260,9 @@
         </div>
 
         <div class="calc-grid3">
-          <label><span class="f-lbl">Age</span><input id="calc-age" class="f-in tnum" type="number" min="10" max="100" value="24"></label>
-          <label><span class="f-lbl">Height (in)</span><input id="calc-ht" class="f-in tnum" type="number" min="44" max="90" step="0.5" value="69"></label>
-          <label><span class="f-lbl">Weight (lb)</span><input id="calc-wt" class="f-in tnum" type="number" min="60" max="600" step="0.5" value="165"></label>
+          <label><span class="f-lbl">Age</span><input id="calc-age" class="f-in tnum" type="number" min="10" max="120" value="24"></label>
+          <label><span class="f-lbl">Height (in)</span><input id="calc-ht" class="f-in tnum" type="number" min="36" max="108" step="0.5" value="69"></label>
+          <label><span class="f-lbl">Weight (lb)</span><input id="calc-wt" class="f-in tnum" type="number" min="40" max="1000" step="0.5" value="165"></label>
         </div>
 
         <div class="seg" id="calc-goal" style="margin:8px 0 0">
@@ -1373,7 +1422,7 @@
     <div class="pe-qty" style="justify-content:center">
       <button type="button" id="wt-m1">−1</button>
       <button type="button" id="wt-m05" style="font-size:0.84rem">−.5</button>
-      <input id="wt-input" type="number" min="40" max="800" step="0.1" inputmode="decimal" placeholder="165.0">
+      <input id="wt-input" type="number" min="40" max="1000" step="0.1" inputmode="decimal" placeholder="165.0">
       <button type="button" id="wt-p05" style="font-size:0.84rem">+.5</button>
       <button type="button" id="wt-p1">+1</button>
     </div>
@@ -1567,7 +1616,7 @@ function estimateBMR() {
 function dayEnergy(key) {
   const day = getDay(key);
   const resting = day.energy.resting != null ? day.energy.resting : estimateBMR();
-  const active = day.energy.active || 0;
+  const active = (day.energy.active != null && day.energy.active > 0) ? day.energy.active : (store.goals.activeCal || 0);
   return { resting, active, burned: resting + active };
 }
 function dayTarget(key) {
@@ -2375,7 +2424,7 @@ function renderProgress() {
       if (hoverLbl) hoverLbl.textContent = pts[sIdx].lbl + " · " + pts[sIdx].w + " lb";
       const minRaw = Math.min(...pts.map((p) => p.w)), maxRaw = Math.max(...pts.map((p) => p.w));
       const pad = Math.max(0.6, (maxRaw - minRaw) * 0.25);
-      const yMin = Math.floor((minRaw - pad) * 2) / 2, yMax = Math.ceil((maxRaw + pad) * 2) / 2;
+      const yMin = Math.max(0, Math.floor((minRaw - pad) * 2) / 2), yMax = Math.ceil((maxRaw + pad) * 2) / 2;
       const yMid = Math.round(((yMin + yMax) / 2) * 10) / 10;
       const L = 34, R = 308, T = 10, B = 122;
       const xAt = (i) => L + (i / (pts.length - 1)) * (R - L);
@@ -2510,6 +2559,8 @@ let goalCalMode = store.goals.customCalories === false ? "auto" : "fixed";
 
 function openSettingsSheet(scrollToGoals) {
   const g = store.goals;
+  document.getElementById("calc-body").style.display = "block";
+  document.getElementById("calc-toggle-btn").textContent = "Hide";
   document.getElementById("set-username").textContent = currentUsername || "you";
   calcSex = g.sex === "f" ? "f" : "m";
   document.querySelectorAll("#calc-sex button").forEach((b) => b.classList.toggle("on", b.dataset.sex === calcSex));
@@ -2543,12 +2594,13 @@ document.getElementById("calc-toggle-btn").addEventListener("click", () => {
 });
 
 function runMacroCalc() {
-  const age = Math.max(10, Number(document.getElementById("calc-age").value) || 24);
-  const htIn = Math.max(40, Number(document.getElementById("calc-ht").value) || 69);
-  const wtLb = Math.max(60, Number(document.getElementById("calc-wt").value) || 165);
+  const age = Math.min(120, Math.max(10, Number(document.getElementById("calc-age").value) || 24));
+  const htIn = Math.min(108, Math.max(36, Number(document.getElementById("calc-ht").value) || 69));
+  const wtLb = Math.min(1000, Math.max(40, Number(document.getElementById("calc-wt").value) || 165));
   const act = Number(document.getElementById("calc-activity").value) || 1.55;
   const kg = wtLb / 2.20462, cm = htIn * 2.54;
   const bmr = 10 * kg + 6.25 * cm - 5 * age + (calcSex === "f" ? -161 : 5);
+  const activeCal = Math.max(100, Math.round((bmr * Math.max(0.1, act - 1.0)) / 10) * 10);
   const kcal = Math.max(1100, Math.round((bmr * act + calcDelta) / 10) * 10);
 
   let pro, carb, fat;
@@ -2567,30 +2619,75 @@ function runMacroCalc() {
   }
   document.getElementById("calc-out-cal").textContent = kcal.toLocaleString() + " kcal / day";
   document.getElementById("calc-out-mac").textContent = "P " + pro + "g · C " + carb + "g · F " + fat + "g";
-  return { kcal, pro, carb, fat, age, cm: Math.round(cm), act, wtLb };
+  return { kcal, pro, carb, fat, age, cm: Math.round(cm), act, wtLb, activeCal };
+}
+
+function applyCalcTargets(r, saveAndToast = true) {
+  if (saveAndToast) syncSettingsWeightToDiary(r.wtLb);
+  store.goals.calories = r.kcal;
+  store.goals.protein = r.pro;
+  store.goals.carbs = r.carb;
+  store.goals.fat = r.fat;
+  store.goals.age = r.age;
+  store.goals.heightCm = r.cm;
+  store.goals.sex = calcSex;
+  store.goals.activity = r.act;
+  store.goals.activeCal = r.activeCal;
+  store.goals.customCalories = true;
+  goalCalMode = "fixed";
+  syncGoalModeUI();
+  document.getElementById("goal-in-cal").value = r.kcal;
+  document.getElementById("goal-in-pro").value = r.pro;
+  document.getElementById("goal-in-carb").value = r.carb;
+  document.getElementById("goal-in-fat").value = r.fat;
+  renderDiary();
+  if (saveAndToast) {
+    markGoalsDirty();
+    toast("Calculated macros applied!");
+  }
 }
 
 document.querySelectorAll("#calc-sex button").forEach((b) => b.addEventListener("click", () => {
   calcSex = b.dataset.sex;
   document.querySelectorAll("#calc-sex button").forEach((x) => x.classList.toggle("on", x === b));
-  runMacroCalc();
+  applyCalcTargets(runMacroCalc(), false);
+  markGoalsDirty();
 }));
 document.querySelectorAll("#calc-goal button").forEach((b) => b.addEventListener("click", () => {
   calcDelta = Number(b.dataset.delta);
   document.querySelectorAll("#calc-goal button").forEach((x) => x.classList.toggle("on", x === b));
-  runMacroCalc();
+  applyCalcTargets(runMacroCalc(), false);
+  markGoalsDirty();
 }));
 document.querySelectorAll("#calc-diet button").forEach((b) => b.addEventListener("click", () => {
   calcDiet = b.dataset.diet;
   document.querySelectorAll("#calc-diet button").forEach((x) => x.classList.toggle("on", x === b));
-  runMacroCalc();
+  applyCalcTargets(runMacroCalc(), false);
+  markGoalsDirty();
 }));
 ["calc-age", "calc-ht", "calc-wt", "calc-activity"].forEach((id) => {
-  document.getElementById(id).addEventListener("input", runMacroCalc);
+  document.getElementById(id).addEventListener("input", () => applyCalcTargets(runMacroCalc(), false));
+  document.getElementById(id).addEventListener("change", () => markGoalsDirty());
+});
+document.getElementById("calc-age").addEventListener("change", () => {
+  if (parseFloat(document.getElementById("calc-age").value) > 120) {
+    document.getElementById("calc-age").value = 120;
+    applyCalcTargets(runMacroCalc(), false);
+    markGoalsDirty();
+    toast("Age capped at 120");
+  }
+});
+document.getElementById("calc-ht").addEventListener("change", () => {
+  if (parseFloat(document.getElementById("calc-ht").value) > 108) {
+    document.getElementById("calc-ht").value = 108;
+    applyCalcTargets(runMacroCalc(), false);
+    markGoalsDirty();
+    toast("Height capped at 108 in");
+  }
 });
 function syncSettingsWeightToDiary(wtLb) {
   const w = r1(wtLb);
-  if (!(w >= 40 && w <= 800)) return;
+  if (!(w >= 40 && w <= 1000)) return;
   const tKey = todayKey();
   if (getDay(tKey).weightLb !== w) {
     getDay(tKey).weightLb = w;
@@ -2600,34 +2697,22 @@ function syncSettingsWeightToDiary(wtLb) {
   }
 }
 document.getElementById("calc-wt").addEventListener("change", () => {
-  const w = parseFloat(document.getElementById("calc-wt").value);
-  if (w >= 40 && w <= 800) {
+  let w = parseFloat(document.getElementById("calc-wt").value);
+  if (w > 1000) {
+    w = 1000;
+    document.getElementById("calc-wt").value = 1000;
+    applyCalcTargets(runMacroCalc(), false);
+    markGoalsDirty();
+    toast("Weight capped at 1,000 lb");
+  }
+  if (w >= 40 && w <= 1000) {
     syncSettingsWeightToDiary(w);
     toast("Weight updated on chart");
   }
 });
 
 document.getElementById("calc-apply-btn").addEventListener("click", () => {
-  const r = runMacroCalc();
-  syncSettingsWeightToDiary(r.wtLb);
-  store.goals.calories = r.kcal;
-  store.goals.protein = r.pro;
-  store.goals.carbs = r.carb;
-  store.goals.fat = r.fat;
-  store.goals.age = r.age;
-  store.goals.heightCm = r.cm;
-  store.goals.sex = calcSex;
-  store.goals.activity = r.act;
-  store.goals.customCalories = true;
-  goalCalMode = "fixed";
-  syncGoalModeUI();
-  document.getElementById("goal-in-cal").value = r.kcal;
-  document.getElementById("goal-in-pro").value = r.pro;
-  document.getElementById("goal-in-carb").value = r.carb;
-  document.getElementById("goal-in-fat").value = r.fat;
-  markGoalsDirty();
-  renderDiary();
-  toast("Calculated macros applied!");
+  applyCalcTargets(runMacroCalc(), true);
 });
 
 function syncGoalModeUI() {
@@ -2737,7 +2822,7 @@ function openWeightSheet() {
 }
 function stepWeight(delta) {
   const inp = document.getElementById("wt-input");
-  inp.value = Math.max(40, r1((parseFloat(inp.value) || 165) + delta));
+  inp.value = Math.min(1000, Math.max(40, r1((parseFloat(inp.value) || 165) + delta)));
 }
 document.getElementById("wt-m1").addEventListener("click", () => stepWeight(-1));
 document.getElementById("wt-m05").addEventListener("click", () => stepWeight(-0.5));
@@ -2745,7 +2830,7 @@ document.getElementById("wt-p05").addEventListener("click", () => stepWeight(0.5
 document.getElementById("wt-p1").addEventListener("click", () => stepWeight(1));
 document.getElementById("wt-save").addEventListener("click", () => {
   const v = parseFloat(document.getElementById("wt-input").value);
-  if (!(v > 0)) { toast("Enter a valid weight"); return; }
+  if (!(v >= 40 && v <= 1000)) { toast("Enter a weight between 40 and 1,000 lb"); return; }
   getDay().weightLb = r1(v);
   markDayDirty();
   closeSheet("weight-backdrop");
