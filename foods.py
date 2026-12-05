@@ -6,9 +6,13 @@ Values are standard USDA-style averages — good enough for logging, and
 every entry is marked as a database value (not AI estimated).
 """
 
+import re
+
+from foods_catalog import EXTRA_FOODS
+
 # name, kcal/protein/carbs/fat per 100g, typical serving label + grams,
 # optional grams-per-cup for the cup unit.
-FOODS = [
+BASE_FOODS = [
     # ---- breakfast ----
     {"name": "Oatmeal, dry", "kcal": 389, "protein": 16.9, "carbs": 66.3, "fat": 6.9, "serving": "1/2 cup dry", "serving_g": 40, "cup_g": 80},
     {"name": "Corn flakes", "kcal": 357, "protein": 7.5, "carbs": 84.0, "fat": 0.4, "serving": "1 cup", "serving_g": 30, "cup_g": 30},
@@ -724,6 +728,176 @@ FOODS = [
     {"name": "Del Monte Fruit Cup, mixed fruit", "kcal": 60, "protein": 0.8, "carbs": 14.7, "fat": 0.0, "serving": "1 cup", "serving_g": 113},
 ]
 
+_WORD_RE = re.compile(r"[a-z0-9]+")
+
+
+def normalize_food_text(s: str) -> str:
+    """Lowercase, strip apostrophes, and normalize punctuation to spaces."""
+    s = (s or "").lower().replace("'", "").replace("\u2019", "")
+    return " ".join(_WORD_RE.findall(s))
+
+
+def stem_token(t: str) -> str:
+    """Lightweight singularizer for English food search tokens."""
+    if len(t) > 4 and t.endswith("ies"):
+        return t[:-3] + "y"
+    if len(t) > 4 and t.endswith("es") and not t.endswith(("cheese", "oes")):
+        return t[:-2]
+    if len(t) > 3 and t.endswith("s") and not t.endswith(("ss", "us")):
+        return t[:-1]
+    return t
+
+
+def infer_category(name: str, existing: str = "") -> str:
+    """Infer a coarse food category for UI filter pills."""
+    if existing:
+        return existing
+    n = normalize_food_text(name)
+    if any(k in n for k in (
+        "mcdonald", "chick fil a", "chipotle", "taco bell", "wendy", "burger king",
+        "five guys", "shake shack", "in n out", "culver", "wingstop", "raising cane",
+        "popeyes", "kfc", "subway", "jersey mike", "panera", "domino", "little caesars",
+        "papa john", "pizza hut", "crumbl", "krispy kreme", "dunkin", "starbucks",
+        "panda express", "cava", "sweetgreen", "arby", "dairy queen", "sonic",
+        "whataburger", "big mac", "whopper", "quarter pounder", "mcnuggets",
+        "crunchwrap", "frosty", "blizzard", "mcflurry", "mcchicken", "filet o fish",
+    )):
+        return "fast_food"
+    if any(k in n for k in (
+        "milk", "coffee", "latte", "espresso", "tea", "juice", "soda", "coke", "pepsi",
+        "sprite", "dr pepper", "mountain dew", "gatorade", "powerade", "red bull",
+        "monster", "celsius", "alani", "prime", "shake", "smoothie", "water", "beer",
+        "wine", "seltzer", "kombucha", "lemonade", "cocoa", "hot chocolate", "energy",
+    )):
+        return "drinks"
+    if any(k in n for k in (
+        "chicken", "turkey", "beef", "steak", "pork", "salmon", "tuna", "shrimp",
+        "fish", "cod", "tilapia", "egg", "tofu", "tempeh", "seitan", "bacon",
+        "sausage", "ham", "salami", "pepperoni", "lamb", "crab", "lobster", "scallop",
+        "jerky", "whey", "protein", "meatball", "bison", "duck",
+    )):
+        return "protein"
+    if any(k in n for k in (
+        "yogurt", "cheese", "butter", "cream", "kefir", "cottage", "ricotta", "paneer",
+    )):
+        return "dairy"
+    if any(k in n for k in (
+        "apple", "banana", "orange", "berry", "berries", "grape", "mango", "melon",
+        "peach", "pear", "kiwi", "cherry", "cherries", "plum", "pineapple", "avocado",
+        "broccoli", "carrot", "spinach", "potato", "corn", "bean", "pepper", "cucumber",
+        "tomato", "mushroom", "zucchini", "asparagus", "cauliflower", "kale", "lettuce",
+        "onion", "cabbage", "beet", "pea", "okra", "celery", "olive", "squash",
+    )):
+        return "produce"
+    if any(k in n for k in (
+        "rice", "bread", "pasta", "spaghetti", "penne", "noodle", "oat", "cereal",
+        "bagel", "tortilla", "pita", "naan", "quinoa", "couscous", "muffin", "croissant",
+        "waffle", "pancake", "toast", "bun", "roll", "biscuit", "grits",
+    )):
+        return "grains"
+    if any(k in n for k in (
+        "chip", "cookie", "bar", "candy", "chocolate", "ice cream", "popcorn",
+        "pretzel", "cracker", "donut", "brownie", "cake", "pie", "gelato", "sorbet",
+        "almond", "peanut", "cashew", "walnut", "pecan", "pistachio", "trail mix",
+        "hummus", "sauce", "dressing", "ketchup", "mayo", "syrup", "jam", "honey",
+    )):
+        return "snacks"
+    return "meals"
+
+
+def _merge_foods() -> list[dict]:
+    merged: list[dict] = []
+    seen: set[str] = set()
+    for raw in list(BASE_FOODS) + list(EXTRA_FOODS):
+        name = (raw.get("name") or "").strip()
+        if not name:
+            continue
+        key = name.lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        entry = dict(raw)
+        entry["curated"] = True
+        entry["category"] = infer_category(name, entry.get("category", ""))
+        merged.append(entry)
+    return merged
+
+
+FOODS: list[dict] = _merge_foods()
+
+_SEARCH_CACHE: dict[int, tuple[str, tuple[str, ...], str, tuple[str, ...], bool]] = {}
+
+
+def _meta_for(item: dict) -> tuple[str, tuple[str, ...], str, tuple[str, ...], bool]:
+    key = id(item)
+    cached = _SEARCH_CACHE.get(key)
+    if cached is not None:
+        return cached
+    name = item.get("name") or ""
+    name_norm = normalize_food_text(name)
+    name_words = tuple(name_norm.split())
+    extra = " ".join(x for x in (item.get("aliases") or "", item.get("brand") or "") if x)
+    full_norm = (name_norm + " " + normalize_food_text(extra)).strip() if extra else name_norm
+    full_words = tuple(full_norm.split())
+    meta = (name_norm, name_words, full_norm, full_words, bool(item.get("curated")))
+    _SEARCH_CACHE[key] = meta
+    return meta
+
+
+def search_foods(items: list[dict], query: str, limit: int = 50, category: str = "") -> list[dict]:
+    """Multi-token, word-order-independent ranked food search."""
+    cat = (category or "").strip().lower()
+    if cat and cat not in ("all", "recent"):
+        pool = [f for f in items if (f.get("category") or "") == cat]
+    else:
+        pool = items
+
+    q_norm = normalize_food_text(query)
+    if not q_norm:
+        curated = [f for f in pool if f.get("curated")]
+        if len(curated) >= limit:
+            return curated[:limit]
+        rest = [f for f in pool if not f.get("curated")]
+        return (curated + rest)[:limit]
+
+    q_tokens = q_norm.split()
+    q_stems = [stem_token(t) for t in q_tokens]
+    ranked: list[tuple[tuple[int, int, int, str], dict]] = []
+
+    for item in pool:
+        name_norm, name_words, full_norm, full_words, is_curated = _meta_for(item)
+        if not name_norm:
+            continue
+        # Every query token (or its stem) must appear in the normalized search text.
+        matched = True
+        for qt, qs in zip(q_tokens, q_stems):
+            if qt not in full_norm and qs not in full_norm:
+                matched = False
+                break
+        if not matched:
+            continue
+
+        name_stems = {stem_token(w) for w in name_words}
+        name_word_set = set(name_words)
+        if name_norm == q_norm:
+            tier = 0
+        elif name_norm.startswith(q_norm + " ") or (name_words and name_words[0] == q_tokens[0] and name_norm.startswith(q_norm)):
+            tier = 1
+        elif all((qt in name_word_set or qs in name_stems) for qt, qs in zip(q_tokens, q_stems)) and name_words and (name_words[0] in q_tokens or stem_token(name_words[0]) in q_stems):
+            tier = 2
+        elif all(any(w.startswith(qt) or w.startswith(qs) for w in name_words) for qt, qs in zip(q_tokens, q_stems)):
+            tier = 3
+        elif all(any(w.startswith(qt) or w.startswith(qs) for w in full_words) for qt, qs in zip(q_tokens, q_stems)):
+            tier = 4
+        else:
+            tier = 5
+
+        ranked.append(((tier, 0 if is_curated else 1, len(item.get("name") or ""), (item.get("name") or "").lower()), item))
+
+    ranked.sort(key=lambda pair: pair[0])
+    return [pair[1] for pair in ranked[:limit]]
+
+
 OZ_G = 28.3495
 
 
@@ -757,12 +931,9 @@ def to_grams(food: dict, quantity: float, unit: str) -> float:
     raise ValueError(f"Unknown unit: {unit}")
 
 
-def search(query: str, limit: int = 20) -> list:
-    """Case-insensitive substring search over food names."""
-    q = query.strip().lower()
-    if not q:
-        return FOODS[:limit]
-    return [f for f in FOODS if q in f["name"].lower()][:limit]
+def search(query: str, limit: int = 20, category: str = "") -> list:
+    """Ranked multi-token search over curated food names and aliases."""
+    return search_foods(FOODS, query, limit=limit, category=category)
 
 
 def get(name: str) -> dict | None:

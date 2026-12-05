@@ -21,8 +21,12 @@ Production:   uvicorn main:app --host 0.0.0.0 --port $PORT
               (Render/HuggingFace set PORT; see render.yaml / Dockerfile)
 """
 
+import json
 import os
+import re
 import time
+import urllib.parse
+import urllib.request
 
 from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
 from fastapi.responses import FileResponse
@@ -58,6 +62,7 @@ def service_worker() -> FileResponse:
     /static/sw.js can only control /static/*, so the page at / was never
     covered and offline mode never worked."""
     return FileResponse(STATIC_DIR / "sw.js", media_type="application/javascript")
+
 
 
 @app.on_event("startup")
@@ -168,15 +173,34 @@ def put_diary(date: str, body: DayBody, user: db.User = Depends(current_user),
 @app.get("/diary/dates")
 def diary_dates(days: int = 7, user: db.User = Depends(current_user),
                 dbs=Depends(db.get_db)) -> dict:
-    days = min(max(days, 1), 31)
+    days = min(max(days, 1), 366)
     rows = (
         dbs.query(db.Day)
-        .filter_by(user_id=user.id)
+        .filter(db.Day.user_id == user.id, db.Day.date != "__goals__")
         .order_by(db.Day.date.desc())
         .limit(days)
         .all()
     )
     return {"dates": [r.date for r in rows]}
+
+
+@app.get("/diary/summary")
+def diary_summary(days: int = 366, user: db.User = Depends(current_user),
+                  dbs=Depends(db.get_db)) -> dict:
+    """Fetch all synced diary days (up to 1 year) plus saved user goals."""
+    days = min(max(days, 1), 366)
+    rows = (
+        dbs.query(db.Day)
+        .filter(db.Day.user_id == user.id, db.Day.date != "__goals__")
+        .order_by(db.Day.date.desc())
+        .limit(days)
+        .all()
+    )
+    goals_row = dbs.query(db.Day).filter_by(user_id=user.id, date="__goals__").first()
+    return {
+        "days": {r.date: r.data for r in rows},
+        "goals": goals_row.data if goals_row else None,
+    }
 
 
 @app.get("/health")
@@ -188,63 +212,195 @@ def health() -> dict:
 SEED_PATH = Path(__file__).parent / "barcodes.json"  # read-only seed shipped with the code
 
 
-def _read_seed() -> dict:
-    import json
+def parse_serving_g(serving: str, serving_qty=None) -> float:
+    """Parse realistic gram weight from a serving label like '1 cup (36 g)' or '12 fl oz'."""
+    s = (serving or "").strip()
+    val = None
+    m = re.search(r"\((\d+(?:\.\d+)?)\s*(?:g|grams?|ml)\b", s, re.I)
+    if m:
+        val = float(m.group(1))
+    else:
+        m = re.search(r"(\d+(?:\.\d+)?)\s*(?:g|grams?|ml)\b", s, re.I)
+        if m:
+            val = float(m.group(1))
+        else:
+            m = re.search(r"(\d+(?:\.\d+)?)\s*fl\s*oz\b", s, re.I)
+            if m:
+                val = float(m.group(1)) * 29.5735
+            else:
+                m = re.search(r"(\d+(?:\.\d+)?)\s*oz\b", s, re.I)
+                if m:
+                    val = float(m.group(1)) * 28.3495
+    if val is None and serving_qty is not None:
+        try:
+            q = float(serving_qty)
+            if 1.0 <= q <= 2000.0:
+                val = q
+        except (TypeError, ValueError):
+            pass
+    if val is None or val <= 0:
+        return 100
+    return int(val) if abs(val - int(val)) < 1e-9 else round(val, 1)
 
+
+def sanitize_nutrition(kcal, protein, carbs, fat) -> tuple[float, float, float, float]:
+    """Fix kJ-stored-as-kcal and missing-calorie nutrition values per 100g."""
+    def _num(x) -> float:
+        try:
+            v = float(x or 0)
+            return v if v >= 0 else 0.0
+        except (TypeError, ValueError):
+            return 0.0
+
+    k = _num(kcal)
+    p = _num(protein)
+    c = _num(carbs)
+    f = _num(fat)
+    macro_kcal = p * 4.0 + c * 4.0 + f * 9.0
+
+    if k > 905.0:
+        if k / 4.184 <= 905.0:
+            k = k / 4.184
+        else:
+            k = min(900.0, macro_kcal)
+    elif macro_kcal >= 25.0 and k > macro_kcal * 3.2 and abs((k / 4.184) - macro_kcal) <= macro_kcal * 0.35:
+        k = k / 4.184
+
+    if k == 0.0 and macro_kcal >= 5.0:
+        k = macro_kcal
+
+    return (round(k, 1), round(p, 1), round(c, 1), round(f, 1))
+
+
+def expand_upce(code: str) -> str | None:
+    """Expand an 8-digit UPC-E barcode into its 12-digit UPC-A equivalent."""
+    if len(code) != 8 or not code.isdigit() or code[0] not in ("0", "1"):
+        return None
+    ns, d, check = code[0], code[1:7], code[7]
+    last = d[5]
+    if last in ("0", "1", "2"):
+        body = ns + d[0:2] + last + "0000" + d[2:5]
+    elif last == "3":
+        body = ns + d[0:3] + "00000" + d[3:5]
+    elif last == "4":
+        body = ns + d[0:4] + "00000" + d[4]
+    else:
+        body = ns + d[0:5] + "0000" + last
+    return body + check
+
+
+def barcode_candidates(code: str) -> list[str]:
+    """Generate ordered UPC-A / EAN-13 / GTIN-14 / UPC-E lookup variants."""
+    cands: list[str] = []
+
+    def _add(v: str | None) -> None:
+        if v and v not in cands:
+            cands.append(v)
+
+    _add(code)
+    if len(code) == 12:
+        _add("0" + code)
+        _add("00" + code)
+    elif len(code) == 13 and code.startswith("0"):
+        _add(code[1:])
+    elif len(code) == 14 and code.startswith("00"):
+        _add(code[2:])
+        _add(code[1:])
+    elif len(code) == 8:
+        upca = expand_upce(code)
+        _add(upca)
+        if upca:
+            _add("0" + upca)
+    return cands
+
+
+def _extract_off_product(product: dict) -> dict:
+    """Normalize an Open Food Facts product record (per 100g + serving_g)."""
+    nutr = product.get("nutriments", {}) or {}
+    serving_str = (product.get("serving_size") or "").strip() or "100 g"
+    serving_g = parse_serving_g(serving_str, product.get("serving_quantity"))
+
+    def _f(val):
+        try:
+            return float(val) if val is not None else None
+        except (TypeError, ValueError):
+            return None
+
+    per100 = _f(nutr.get("energy-kcal_100g"))
+    if per100 is None:
+        kj = _f(nutr.get("energy_100g"))
+        per100 = (kj / 4.184) if kj is not None else 0.0
+    prot = _f(nutr.get("proteins_100g")) or 0.0
+    carb = _f(nutr.get("carbohydrates_100g")) or 0.0
+    fat = _f(nutr.get("fat_100g")) or 0.0
+
+    # US nutrition label fallback: some products only populate *_serving fields.
+    if (per100 or 0) == 0 and (prot or 0) == 0 and (carb or 0) == 0 and (fat or 0) == 0 and serving_g > 0:
+        s_kcal = _f(nutr.get("energy-kcal_serving"))
+        if s_kcal is None:
+            s_kj = _f(nutr.get("energy_serving"))
+            s_kcal = (s_kj / 4.184) if s_kj is not None else 0.0
+        s_prot = _f(nutr.get("proteins_serving")) or 0.0
+        s_carb = _f(nutr.get("carbohydrates_serving")) or 0.0
+        s_fat = _f(nutr.get("fat_serving")) or 0.0
+        scale = 100.0 / float(serving_g)
+        per100 = s_kcal * scale
+        prot = s_prot * scale
+        carb = s_carb * scale
+        fat = s_fat * scale
+
+    kcal, prot, carb, fat = sanitize_nutrition(per100, prot, carb, fat)
+    name = (product.get("product_name_en") or product.get("product_name") or "").strip() or "Unknown product"
+    brand = (product.get("brands") or "").strip()
+    return {
+        "name": name,
+        "brand": brand,
+        "kcal": kcal,
+        "protein": prot,
+        "carbs": carb,
+        "fat": fat,
+        "serving": serving_str,
+        "serving_g": serving_g,
+    }
+
+
+def _read_seed() -> dict:
     try:
-        return json.loads(SEED_PATH.read_text())
+        return json.loads(SEED_PATH.read_text(encoding="utf-8"))
     except Exception:
         return {}
 
 
 BARCODE_SEED = _read_seed()
+BARCODE_INDEX: dict[str, dict] = {}
+for _raw_code, _raw_entry in BARCODE_SEED.items():
+    if not isinstance(_raw_entry, dict):
+        continue
+    _clean = dict(_raw_entry)
+    _sk, _sp, _sc, _sf = sanitize_nutrition(
+        _clean.get("kcal"), _clean.get("protein"), _clean.get("carbs"), _clean.get("fat")
+    )
+    _clean["kcal"], _clean["protein"], _clean["carbs"], _clean["fat"] = _sk, _sp, _sc, _sf
+    _clean["serving"] = (_clean.get("serving") or "").strip() or "100 g"
+    _clean["serving_g"] = parse_serving_g(_clean["serving"])
+    BARCODE_SEED[_raw_code] = _clean
+    BARCODE_INDEX[_raw_code] = _clean
+
+for _raw_code, _clean in list(BARCODE_SEED.items()):
+    if not isinstance(_clean, dict):
+        continue
+    for _cand in barcode_candidates(_raw_code):
+        BARCODE_INDEX.setdefault(_cand, _clean)
+
 _CURATED_NAMES = {f["name"].lower() for f in foods.FOODS}  # curated foods win name ties
 _SEEN_SIGS: set = set()
 
 
-def _is_plausible(entry: dict) -> bool:
-    """Reject impossible per-100g nutrition: nothing exceeds ~900 kcal/100g
-    (pure fat), macros can't sum far past 100g per 100g, and no value is
-    negative. The macro line sits at 102, not 100, because real labels round
-    a hair over (olive oil 100.1, ghee 100.2) — the junk sits far higher
-    (125, 142, 510). Seed data past these lines is bad data (e.g. 1470
-    kcal/100g), not a real product."""
-    kcal = entry.get("kcal", 0) or 0
-    protein = entry.get("protein", 0) or 0
-    carbs = entry.get("carbs", 0) or 0
-    fat = entry.get("fat", 0) or 0
-    if kcal < 0 or protein < 0 or carbs < 0 or fat < 0:
-        return False
-    if kcal > 905 or protein + carbs + fat > 102:
-        return False
-    return True
-
-
-# Open Food Facts product names come in the product's own language, so a
-# French-market product shows up as e.g. "CHOMPS PAËLLA DE POULET" (chicken
-# paella). Prefer the English name when the product has one recorded, and
-# keep a manual override for products that don't.
-_EN_NAME_OVERRIDES = {
-    "chomps paëlla de poulet": "Chomps Chicken Paella",
-}
-
-
-def _english_name(name: str) -> str:
-    """Map a barcode product name to American English when we know better."""
-    return _EN_NAME_OVERRIDES.get((name or "").strip().lower(), (name or "").strip())
-
-
 def _barcode_entry_to_food(entry: dict):
     """Convert one barcode product into the /foods shape (brand first), or
-    None if it should be skipped (no name, implausible nutrition, curated
-    name clash, duplicate)."""
-    import re
-
+    None if it should be skipped (no name, curated name clash, duplicate)."""
     name = (entry.get("name") or "").strip()
     if not name:
-        return None
-    name = _english_name(name)
-    if not _is_plausible(entry):
         return None
     brand = (entry.get("brand") or "").strip()
     brand = re.sub(r"\b(SA/NV|B\.V\.|GmbH|Inc\.?|Ltd\.?|S\.A\.|LLC|Co\.?)\b", "", brand).strip(" ,")
@@ -254,22 +410,26 @@ def _barcode_entry_to_food(entry: dict):
         name = f"{brand} {name}"
     if name.lower() in _CURATED_NAMES:
         return None
-    sig = (name.lower(), entry.get("kcal", 0) or 0, entry.get("protein", 0) or 0,
-           entry.get("carbs", 0) or 0, entry.get("fat", 0) or 0)
+    kcal, protein, carbs, fat = sanitize_nutrition(
+        entry.get("kcal"), entry.get("protein"), entry.get("carbs"), entry.get("fat")
+    )
+    sig = (name.lower(), kcal, protein, carbs, fat)
     if sig in _SEEN_SIGS:
         return None
     _SEEN_SIGS.add(sig)
-    serving = entry.get("serving") or "100 g"
-    m = re.search(r"(\d+(?:\.\d+)?)\s*(?:g|ml)\b", serving)
-    serving_g = float(m.group(1)) if m else 100.0
+    serving = (entry.get("serving") or "").strip() or "100 g"
+    serving_g = entry.get("serving_g") or parse_serving_g(serving)
     return {
         "name": name,
-        "kcal": entry.get("kcal", 0) or 0,
-        "protein": entry.get("protein", 0) or 0,
-        "carbs": entry.get("carbs", 0) or 0,
-        "fat": entry.get("fat", 0) or 0,
+        "brand": brand,
+        "kcal": kcal,
+        "protein": protein,
+        "carbs": carbs,
+        "fat": fat,
         "serving": serving,
-        "serving_g": int(serving_g) if serving_g == int(serving_g) else serving_g,
+        "serving_g": serving_g,
+        "curated": False,
+        "category": foods.infer_category(name),
     }
 
 
@@ -304,18 +464,62 @@ def _load_learned_barcodes() -> None:
 
 
 @app.get("/foods")
-def list_foods(q: str = "", limit: int = 50) -> dict:
-    """Searchable food database for manual logging: the curated foods plus
-    every packaged product from the barcode database.
-
-    Query params: q (substring search, empty = all), limit (max results).
-    Values are per-100g macros plus typical serving info for the portion editor.
-    """
+def list_foods(q: str = "", limit: int = 50, category: str = "") -> dict:
+    """Searchable food database for manual logging: curated foods plus
+    packaged products from the barcode database, ranked by token match."""
     limit = min(max(limit, 1), 25000)
-    query = q.strip().lower()
-    if not query:
-        return {"foods": ALL_FOODS[:limit]}
-    return {"foods": [f for f in ALL_FOODS if query in f["name"].lower()][:limit]}
+    return {"foods": foods.search_foods(ALL_FOODS, q, limit=limit, category=category)}
+
+
+@app.get("/foods/online")
+def search_foods_online(q: str = "", limit: int = 20) -> dict:
+    """Live packaged-food search via Open Food Facts for items not in local DB."""
+    query = " ".join((q or "").split())
+    if len(query) < 2:
+        raise HTTPException(status_code=400, detail="Enter at least 2 characters to search online.")
+    limit = min(max(limit, 1), 30)
+    encoded_q = urllib.parse.quote(query)
+    url = (
+        "https://world.openfoodfacts.org/cgi/search.pl"
+        f"?search_terms={encoded_q}&search_simple=1&action=process&json=1&page_size=30"
+        "&fields=code,product_name,product_name_en,brands,nutriments,serving_size,serving_quantity"
+    )
+    req = urllib.request.Request(url, headers={"User-Agent": "CalAI/0.2"})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            data = json.load(resp)
+    except Exception:
+        raise HTTPException(status_code=502, detail="Couldn't reach the online food database — try again.")
+
+    out = []
+    seen = set()
+    for product in data.get("products") or []:
+        if not isinstance(product, dict):
+            continue
+        parsed = _extract_off_product(product)
+        if parsed["name"] == "Unknown product":
+            continue
+        if parsed["kcal"] == 0 and parsed["protein"] == 0 and parsed["carbs"] == 0 and parsed["fat"] == 0:
+            continue
+        display_name = f"{parsed['brand']} {parsed['name']}" if parsed["brand"] and parsed["brand"].lower() not in parsed["name"].lower() else parsed["name"]
+        sig = (display_name.lower(), parsed["kcal"])
+        if sig in seen:
+            continue
+        seen.add(sig)
+        out.append({
+            "name": display_name,
+            "brand": parsed["brand"],
+            "kcal": parsed["kcal"],
+            "protein": parsed["protein"],
+            "carbs": parsed["carbs"],
+            "fat": parsed["fat"],
+            "serving": parsed["serving"],
+            "serving_g": parsed["serving_g"],
+            "online": True,
+        })
+        if len(out) >= limit:
+            break
+    return {"foods": out}
 
 
 class AIFoodBody(BaseModel):
@@ -369,10 +573,7 @@ def ai_food(body: AIFoodBody, user=Depends(current_user)) -> dict:
         raise HTTPException(status_code=503, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
         print(f"AI food search failed: {exc}", flush=True)
-        # Show the real reason in the app (login-only endpoint, so this
-        # stays private): a bare "couldn't work that one out" is useless
-        # for diagnosing a dead model, a bad key, or an empty quota.
-        raise HTTPException(status_code=502, detail=f"The AI couldn't work that one out ({str(exc)[:200]}).")
+        raise HTTPException(status_code=502, detail="The AI couldn't work that one out — try rewording it.")
 
 
 class CoachAskBody(BaseModel):
@@ -466,6 +667,7 @@ def ai_edit(body: AIEditBody, user=Depends(current_user)) -> dict:
         raise HTTPException(status_code=502, detail=f"The AI couldn't apply that fix ({str(exc)[:200]}).")
 
 
+
 def _should_persist_barcode(result: dict) -> bool:
     """Only cache lookups worth searching later. A nameless product with no
     nutrition at all ('Unknown product', all zeros) would pollute search with
@@ -479,65 +681,68 @@ def _should_persist_barcode(result: dict) -> bool:
 
 @app.get("/barcode/{code}")
 def barcode_lookup(code: str, dbs=Depends(db.get_db)) -> dict:
-    """Packaged-food lookup by barcode.
-
-    Checks the bundled seed file (barcodes.json) first, then the database
-    cache (every successful online lookup is saved there, so repeat scans
-    are instant and survive restarts), then falls back to Open Food Facts,
-    which covers millions of real products (free, no key).
-    Returns the product name and per-100g macros, or 404 when unknown.
-    """
-    import json
-    import urllib.request
-
+    """Packaged-food lookup by barcode with UPC-A/EAN-13/UPC-E variant matching,
+    kJ/kcal sanitization, and per-serving fallback for US nutrition labels."""
     code = "".join(c for c in code if c.isdigit())
     if not 4 <= len(code) <= 20:
         raise HTTPException(status_code=400, detail="That doesn't look like a barcode.")
 
-    if code in BARCODE_SEED:
-        return {**BARCODE_SEED[code], "source": "cache"}
-    try:
-        row = dbs.get(db.Barcode, code)
-    except Exception:  # noqa: BLE001 — a DB hiccup shouldn't block the lookup
-        dbs.rollback()
-        row = None
-    if row:
-        return {**row.data, "source": "cache"}
+    candidates = barcode_candidates(code)
 
-    url = f"https://world.openfoodfacts.org/api/v2/product/{code}.json"
-    req = urllib.request.Request(url, headers={"User-Agent": "CalAI/0.1"})
-    try:
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.load(resp)
-    except Exception:
-        raise HTTPException(status_code=502, detail="Couldn't reach the barcode database — try again.")
-    if data.get("status") != 1:
+    for cand in candidates:
+        if cand in BARCODE_INDEX:
+            return {**BARCODE_INDEX[cand], "source": "cache"}
+
+    for cand in candidates:
+        try:
+            row = dbs.get(db.Barcode, cand)
+        except Exception:  # noqa: BLE001 — a DB hiccup shouldn't block the lookup
+            dbs.rollback()
+            row = None
+        if row and row.data:
+            cached = dict(row.data)
+            sk, sp, sc, sf = sanitize_nutrition(
+                cached.get("kcal"), cached.get("protein"), cached.get("carbs"), cached.get("fat")
+            )
+            cached["kcal"], cached["protein"], cached["carbs"], cached["fat"] = sk, sp, sc, sf
+            cached["serving"] = (cached.get("serving") or "").strip() or "100 g"
+            cached["serving_g"] = cached.get("serving_g") or parse_serving_g(cached["serving"])
+            return {**cached, "source": "cache"}
+
+    data = None
+    hit_code = code
+    for cand in candidates:
+        url = (
+            f"https://world.openfoodfacts.org/api/v2/product/{cand}.json"
+            "?fields=product_name,product_name_en,brands,nutriments,serving_size,serving_quantity"
+        )
+        req = urllib.request.Request(url, headers={"User-Agent": "CalAI/0.2"})
+        try:
+            with urllib.request.urlopen(req, timeout=15) as resp:
+                resp_data = json.load(resp)
+        except Exception:
+            if cand == candidates[-1] and data is None:
+                raise HTTPException(status_code=502, detail="Couldn't reach the barcode database — try again.")
+            continue
+        if resp_data.get("status") == 1 and resp_data.get("product"):
+            data = resp_data
+            hit_code = cand
+            break
+
+    if not data or data.get("status") != 1:
         raise HTTPException(status_code=404, detail="Barcode not found — try searching the food list instead.")
-    product = data.get("product", {}) or {}
-    nutr = product.get("nutriments", {}) or {}
-    per100 = nutr.get("energy-kcal_100g")
-    if per100 is None:
-        # fall back to kJ → kcal
-        kj = nutr.get("energy_100g")
-        per100 = round(kj / 4.184, 1) if kj else 0
-    result = {
-        "name": _english_name(product.get("product_name_en") or product.get("product_name") or "Unknown product"),
-        "brand": product.get("brands") or "",
-        "kcal": per100,
-        "protein": nutr.get("proteins_100g", 0) or 0,
-        "carbs": nutr.get("carbohydrates_100g", 0) or 0,
-        "fat": nutr.get("fat_100g", 0) or 0,
-        "serving": product.get("serving_size") or "100 g",
-        "source": "openfoodfacts",
-    }
-    # Remember it in the database for repeat scans, and make it searchable now
-    # — unless it's a nameless, nutritionless lookup (see _should_persist_barcode)
-    # or its numbers are impossible (see _is_plausible).
-    if _should_persist_barcode(result) and _is_plausible(result):
+
+    result = _extract_off_product(data.get("product", {}) or {})
+    result["source"] = "openfoodfacts"
+
+    if _should_persist_barcode(result):
         try:
             entry = {k: v for k, v in result.items() if k != "source"}
-            dbs.add(db.Barcode(code=code, data=entry))
+            dbs.add(db.Barcode(code=hit_code, data=entry))
             dbs.commit()
+            BARCODE_INDEX.setdefault(hit_code, entry)
+            for cand in candidates:
+                BARCODE_INDEX.setdefault(cand, entry)
             food = _barcode_entry_to_food(entry)
             if food:
                 ALL_FOODS.append(food)
