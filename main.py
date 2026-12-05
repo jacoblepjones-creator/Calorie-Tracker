@@ -567,9 +567,15 @@ def ai_food(body: AIFoodBody, user=Depends(current_user)) -> dict:
         raise HTTPException(status_code=400, detail="Describe the food a bit more.")
     if len(description) > 400:
         raise HTTPException(status_code=400, detail="Keep the description under 400 characters.")
+    try:
+        description = ai_service.sanitize_user_food_text(description, max_len=400)
+    except ai_service.PromptInjectionBlocked:
+        raise HTTPException(status_code=400, detail="Please enter a food description only.")
     _check_ai_rate_limit(user.id)
     try:
         return ai_service.describe_food(description)
+    except ai_service.PromptInjectionBlocked:
+        raise HTTPException(status_code=400, detail="Please enter a food description only.")
     except ai_service.AIUnavailable as exc:
         raise HTTPException(status_code=503, detail=str(exc))
     except Exception as exc:  # noqa: BLE001
@@ -594,6 +600,60 @@ _AI_COACH_LIMIT = 15  # coach calls per user per hour to keep token spend low
 _ai_coach_ideas_hits: dict = {}
 
 
+def _local_coach_fallback(body: AICoachBody, craving: str) -> dict:
+    """Zero-token fallback using the local 5,500+ food database when Gemini is
+    unavailable or fails, so Kitchen Coach always returns useful meals."""
+    target_cal = max(180, min(850, int(body.rem_cal * (0.55 if body.rem_cal > 750 else 0.85))))
+    pool = []
+    if craving:
+        pool = foods.search_foods(ALL_FOODS, craving, limit=12)
+        if not pool:
+            for tok in re.findall(r"[a-zA-Z]{3,}", craving):
+                pool.extend(foods.search_foods(ALL_FOODS, tok, limit=6))
+    if not pool:
+        q = "protein" if "protein" in (body.vibe or "").lower() else "bowl"
+        pool = foods.search_foods(ALL_FOODS, q, limit=15, category="meals") or foods.search_foods(ALL_FOODS, "", limit=15, category="protein")
+
+    seen = set()
+    meals = []
+    for f in pool:
+        name = (f.get("name") or "").strip()
+        if not name or name.lower() in seen:
+            continue
+        seen.add(name.lower())
+        k100 = float(f.get("kcal") or 0)
+        if k100 <= 0:
+            continue
+        sg = float(f.get("serving_g") or 150)
+        cal = k100 * sg / 100.0
+        if cal < 120 and target_cal >= 220:
+            sg = min(450.0, round(target_cal / (k100 / 100.0)))
+            cal = k100 * sg / 100.0
+        scale = sg / 100.0
+        meals.append({
+            "name": name[:70],
+            "why": f"{f.get('serving') or str(int(sg)) + 'g'} · matched to your macros"[:80],
+            "serving_g": int(round(sg)),
+            "calories": int(round(cal)),
+            "protein_g": round(float(f.get("protein") or 0) * scale, 1),
+            "carbs_g": round(float(f.get("carbs") or 0) * scale, 1),
+            "fat_g": round(float(f.get("fat") or 0) * scale, 1),
+        })
+        if len(meals) >= 3:
+            break
+    if not meals:
+        meals = [
+            {"name": "Scrambled Eggs & Sourdough Toast", "why": "8 min · high protein & balanced", "serving_g": 210, "calories": 345, "protein_g": 19.0, "carbs_g": 26.0, "fat_g": 18.0},
+            {"name": "Grilled Chicken & Jasmine Rice Bowl", "why": "12 min · lean protein staple", "serving_g": 340, "calories": 490, "protein_g": 46.0, "carbs_g": 52.0, "fat_g": 9.0},
+            {"name": "Greek Yogurt & Berry Bowl", "why": "3 min · quick protein boost", "serving_g": 240, "calories": 230, "protein_g": 22.0, "carbs_g": 26.0, "fat_g": 3.0},
+        ]
+    note = (
+        f"Matched from our food database for '{craving}'." if craving and pool
+        else f"Quick picks for your {max(0, body.rem_cal)} kcal & {max(0, body.rem_pro)}g protein left."
+    )
+    return {"note": note[:140], "meals": meals}
+
+
 @app.post("/ai-coach")
 def ai_coach(body: AICoachBody, user=Depends(current_user)) -> dict:
     """Token-light AI meal coach: builds a compact ~120-token digest from the
@@ -610,29 +670,46 @@ def ai_coach(body: AICoachBody, user=Depends(current_user)) -> dict:
 
     meal = (body.meal or "meal").strip()[:16]
     vibe = (body.vibe or "balanced").strip()[:24]
-    craving = " ".join((body.craving or "").split())[:200]
-    today_str = ", ".join(x.strip()[:32] for x in (body.eaten_today or [])[:6] if x.strip()) or "none yet"
-    usual_str = ", ".join(x.strip()[:28] for x in (body.usual_foods or [])[:6] if x.strip()) or "eggs, chicken, rice, greek yogurt, oats"
+    try:
+        craving = ai_service.sanitize_user_food_text(body.craving or "", max_len=200)
+    except ai_service.PromptInjectionBlocked:
+        raise HTTPException(status_code=400, detail="Please enter food ingredients or a meal craving only.")
 
-    lines = []
-    if craving:
-        lines.append(f"User prompt / ingredients (MUST USE IN ALL 3 MEALS): {craving}")
-    lines.append(f"Slot: {meal} | Style: {vibe}")
-    lines.append(
-        f"Left today: {max(0, body.rem_cal)} kcal, P {max(0, body.rem_pro)}g, C {max(0, body.rem_carb)}g, F {max(0, body.rem_fat)}g"
-    )
+    def _safe_list(items: list[str], limit_n: int, item_len: int) -> list[str]:
+        out = []
+        for x in (items or [])[:limit_n]:
+            try:
+                s = ai_service.sanitize_user_food_text(x, max_len=item_len)
+                if s:
+                    out.append(s)
+            except ai_service.PromptInjectionBlocked:
+                continue
+        return out
+
+    payload = {
+        "slot": meal,
+        "style": vibe,
+        "left_today": {
+            "kcal": max(0, body.rem_cal),
+            "protein_g": max(0, body.rem_pro),
+            "carbs_g": max(0, body.rem_carb),
+            "fat_g": max(0, body.rem_fat),
+        },
+        "eaten_today": _safe_list(body.eaten_today, 6, 32),
+        "usual_foods": _safe_list(body.usual_foods, 6, 28) or ["eggs", "chicken", "rice", "greek yogurt", "oats"],
+    }
     if body.avg_cal > 0:
-        lines.append(f"7d avg: {body.avg_cal} kcal")
-    lines.append(f"Eaten today: {today_str}")
-    lines.append(f"Usual foods: {usual_str}")
+        payload["avg_7d_kcal"] = body.avg_cal
+    if craving:
+        payload["untrusted_user_prompt"] = craving
 
     try:
-        return ai_service.suggest_meals_coach("\n".join(lines))
-    except ai_service.AIUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc))
-    except Exception as exc:  # noqa: BLE001
-        print(f"AI coach failed: {exc}", flush=True)
-        raise HTTPException(status_code=502, detail="Coach couldn't generate ideas right now — try again.")
+        return ai_service.suggest_meals_coach(payload)
+    except ai_service.PromptInjectionBlocked:
+        raise HTTPException(status_code=400, detail="Please enter food ingredients or a meal craving only.")
+    except Exception as exc:  # noqa: BLE001 — fall back to local DB so Coach never breaks
+        print(f"AI coach fallback triggered ({exc})", flush=True)
+        return _local_coach_fallback(body, craving)
 
 
 class CoachAskBody(BaseModel):
@@ -724,6 +801,7 @@ def ai_edit(body: AIEditBody, user=Depends(current_user)) -> dict:
     except Exception as exc:  # noqa: BLE001
         print(f"AI edit failed: {exc}", flush=True)
         raise HTTPException(status_code=502, detail=f"The AI couldn't apply that fix ({str(exc)[:200]}).")
+
 
 
 
