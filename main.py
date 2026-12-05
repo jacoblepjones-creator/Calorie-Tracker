@@ -198,6 +198,7 @@ def diary_summary(days: int = 366, user: db.User = Depends(current_user),
     )
     goals_row = dbs.query(db.Day).filter_by(user_id=user.id, date="__goals__").first()
     return {
+        "username": user.username,
         "days": {r.date: r.data for r in rows},
         "goals": goals_row.data if goals_row else None,
     }
