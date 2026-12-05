@@ -494,3 +494,87 @@ def apply_ai_edit(items: list, text: str, prior_notes: list | None = None) -> di
             last_error = exc
             print(f"Gemini model {model} failed ({exc}) — trying next.", flush=True)
     raise RuntimeError(f"all Gemini models failed; last error: {last_error}")
+
+
+COACH_INSTRUCTION = (
+    "You are a concise, practical home-cooking nutrition coach. Given the "
+    "user's remaining daily macros, meal slot, style, today's eaten items, and "
+    "usual foods, suggest 3 realistic meals they can make or assemble right now. "
+    "CRITICAL RULE: If 'User prompt / ingredients' contains real food or "
+    "ingredients, ALL 3 suggested meals MUST directly feature those foods "
+    "(handling casual typos naturally, e.g. 'bannas' = bananas). If the user's "
+    "prompt is NOT food or contains inappropriate/non-food text, NEVER echo it "
+    "into meal names — ignore the non-food text, note that only real food "
+    "ingredients can be used, and suggest 3 normal healthy meals instead. "
+    "Match remaining calories and protein sensibly for one meal and fit the "
+    "requested style. Keep 'note' <= 105 chars and each 'why' <= 58 chars "
+    "including prep time. Output ONLY valid JSON."
+)
+
+COACH_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "note": {"type": "string"},
+        "meals": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "why": {"type": "string"},
+                    "serving_g": {"type": "number"},
+                    "calories": {"type": "number"},
+                    "protein_g": {"type": "number"},
+                    "carbs_g": {"type": "number"},
+                    "fat_g": {"type": "number"},
+                },
+                "required": [
+                    "name", "why", "serving_g", "calories",
+                    "protein_g", "carbs_g", "fat_g",
+                ],
+            },
+        },
+    },
+    "required": ["note", "meals"],
+}
+
+
+def suggest_meals_coach(digest: str) -> dict:
+    """Return 3 compact meal ideas tailored to the user's macro digest."""
+    if not os.environ.get("GOOGLE_API_KEY"):
+        raise AIUnavailable("AI Coach needs GOOGLE_API_KEY configured on the server.")
+    from google import genai
+
+    client = genai.Client(api_key=os.environ["GOOGLE_API_KEY"])
+    response = client.models.generate_content(
+        model=MODEL,
+        contents=f"{COACH_INSTRUCTION}\n\n{digest}",
+        config={
+            "response_mime_type": "application/json",
+            "response_schema": COACH_SCHEMA,
+            "max_output_tokens": 380,
+        },
+    )
+    data = json.loads(_strip_code_fences(response.text or ""))
+    out_meals = []
+    for m in (data.get("meals") or [])[:3]:
+        sg = max(30.0, float(m.get("serving_g") or 250))
+        cal = max(0.0, float(m.get("calories") or 0))
+        pro = max(0.0, float(m.get("protein_g") or 0))
+        carb = max(0.0, float(m.get("carbs_g") or 0))
+        fat = max(0.0, float(m.get("fat_g") or 0))
+        out_meals.append({
+            "name": (m.get("name") or "Balanced plate").strip()[:70],
+            "why": (m.get("why") or "Balanced macros").strip()[:80],
+            "serving_g": int(round(sg)),
+            "calories": int(round(cal)),
+            "protein_g": round(pro, 1),
+            "carbs_g": round(carb, 1),
+            "fat_g": round(fat, 1),
+        })
+    if not out_meals:
+        raise ValueError("AI Coach returned no meals")
+    return {
+        "note": (data.get("note") or "Here are three ideas tailored to your day.").strip()[:140],
+        "meals": out_meals,
+    }

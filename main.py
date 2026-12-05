@@ -565,8 +565,8 @@ def ai_food(body: AIFoodBody, user=Depends(current_user)) -> dict:
     description = " ".join((body.description or "").split())
     if len(description) < 3:
         raise HTTPException(status_code=400, detail="Describe the food a bit more.")
-    if len(description) > 200:
-        raise HTTPException(status_code=400, detail="Keep the description under 200 characters.")
+    if len(description) > 400:
+        raise HTTPException(status_code=400, detail="Keep the description under 400 characters.")
     _check_ai_rate_limit(user.id)
     try:
         return ai_service.describe_food(description)
@@ -575,6 +575,64 @@ def ai_food(body: AIFoodBody, user=Depends(current_user)) -> dict:
     except Exception as exc:  # noqa: BLE001
         print(f"AI food search failed: {exc}", flush=True)
         raise HTTPException(status_code=502, detail="The AI couldn't work that one out — try rewording it.")
+
+
+class AICoachBody(BaseModel):
+    meal: str = "dinner"
+    rem_cal: int = 600
+    rem_pro: int = 40
+    rem_carb: int = 60
+    rem_fat: int = 20
+    avg_cal: int = 0
+    eaten_today: list[str] = []
+    usual_foods: list[str] = []
+    vibe: str = "balanced"
+    craving: str = ""
+
+
+_AI_COACH_LIMIT = 15  # coach calls per user per hour to keep token spend low
+_ai_coach_ideas_hits: dict = {}
+
+
+@app.post("/ai-coach")
+def ai_coach(body: AICoachBody, user=Depends(current_user)) -> dict:
+    """Token-light AI meal coach: builds a compact ~120-token digest from the
+    user's logged macros and usual foods and returns 3 meal ideas."""
+    now = time.time()
+    hits = [t for t in _ai_coach_ideas_hits.get(user.id, []) if now - t < _AI_FOOD_WINDOW]
+    if len(hits) >= _AI_COACH_LIMIT:
+        raise HTTPException(
+            status_code=429,
+            detail="Coach is resting — you've hit the hourly suggestion limit.",
+        )
+    hits.append(now)
+    _ai_coach_ideas_hits[user.id] = hits
+
+    meal = (body.meal or "meal").strip()[:16]
+    vibe = (body.vibe or "balanced").strip()[:24]
+    craving = " ".join((body.craving or "").split())[:200]
+    today_str = ", ".join(x.strip()[:32] for x in (body.eaten_today or [])[:6] if x.strip()) or "none yet"
+    usual_str = ", ".join(x.strip()[:28] for x in (body.usual_foods or [])[:6] if x.strip()) or "eggs, chicken, rice, greek yogurt, oats"
+
+    lines = []
+    if craving:
+        lines.append(f"User prompt / ingredients (MUST USE IN ALL 3 MEALS): {craving}")
+    lines.append(f"Slot: {meal} | Style: {vibe}")
+    lines.append(
+        f"Left today: {max(0, body.rem_cal)} kcal, P {max(0, body.rem_pro)}g, C {max(0, body.rem_carb)}g, F {max(0, body.rem_fat)}g"
+    )
+    if body.avg_cal > 0:
+        lines.append(f"7d avg: {body.avg_cal} kcal")
+    lines.append(f"Eaten today: {today_str}")
+    lines.append(f"Usual foods: {usual_str}")
+
+    try:
+        return ai_service.suggest_meals_coach("\n".join(lines))
+    except ai_service.AIUnavailable as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
+    except Exception as exc:  # noqa: BLE001
+        print(f"AI coach failed: {exc}", flush=True)
+        raise HTTPException(status_code=502, detail="Coach couldn't generate ideas right now — try again.")
 
 
 class CoachAskBody(BaseModel):
@@ -666,6 +724,7 @@ def ai_edit(body: AIEditBody, user=Depends(current_user)) -> dict:
     except Exception as exc:  # noqa: BLE001
         print(f"AI edit failed: {exc}", flush=True)
         raise HTTPException(status_code=502, detail=f"The AI couldn't apply that fix ({str(exc)[:200]}).")
+
 
 
 

@@ -9,6 +9,7 @@ every entry is marked as a database value (not AI estimated).
 import re
 
 from foods_catalog import EXTRA_FOODS
+from foods_whole_5000 import WHOLE_FOODS_5000
 
 # name, kcal/protein/carbs/fat per 100g, typical serving label + grams,
 # optional grams-per-cup for the cup unit.
@@ -808,7 +809,7 @@ def infer_category(name: str, existing: str = "") -> str:
 def _merge_foods() -> list[dict]:
     merged: list[dict] = []
     seen: set[str] = set()
-    for raw in list(BASE_FOODS) + list(EXTRA_FOODS):
+    for raw in list(BASE_FOODS) + list(EXTRA_FOODS) + list(WHOLE_FOODS_5000):
         name = (raw.get("name") or "").strip()
         if not name:
             continue
