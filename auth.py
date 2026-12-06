@@ -34,5 +34,16 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
+_DUMMY_HASH = hash_password("calai_timing_pad_secret")
+
+
+def verify_password_constant_time(password: str, stored: str | None) -> bool:
+    """Verify password with constant-time PBKDF2 work even when user doesn't exist."""
+    if not stored:
+        verify_password(password or "", _DUMMY_HASH)
+        return False
+    return verify_password(password or "", stored)
+
+
 def make_token() -> str:
     return secrets.token_urlsafe(32)

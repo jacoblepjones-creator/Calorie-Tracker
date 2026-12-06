@@ -10,6 +10,7 @@ both core defaults and the full curated foods.FOODS catalog.
 """
 
 import difflib
+import functools
 
 import foods
 
@@ -63,11 +64,15 @@ def _build_food_db() -> dict[str, dict[str, float]]:
 
 FOOD_DB: dict[str, dict[str, float]] = _build_food_db()
 _CANDIDATES: list[str] = list(FOOD_DB.keys())
+_CANDIDATE_TOKENS: list[tuple[str, frozenset[str], str]] = [
+    (c, frozenset(c.split()), c.split(",", 1)[0].strip()) for c in _CANDIDATES
+]
 
 # How close the AI's detected name must be to a database entry (0.0 - 1.0).
 MATCH_CUTOFF = 0.88
 
 
+@functools.lru_cache(maxsize=512)
 def get_verified(name: str) -> dict[str, float] | None:
     """Look up verified per-100g nutrition for a detected food name.
 
@@ -93,15 +98,14 @@ def get_verified(name: str) -> dict[str, float] | None:
         return FOOD_DB[matches[0]]
 
     # 3. Safe token-subset match for multi-word or specific head-noun phrasings.
-    name_tokens = set(normalized.split())
-    for candidate in _CANDIDATES:
-        cand_tokens = set(candidate.split())
-        smaller = min(len(name_tokens), len(cand_tokens))
+    name_tokens = frozenset(normalized.split())
+    name_len = len(name_tokens)
+    for candidate, cand_tokens, head in _CANDIDATE_TOKENS:
+        smaller = min(name_len, len(cand_tokens))
         if smaller >= 2 and (name_tokens <= cand_tokens or cand_tokens <= name_tokens):
             return FOOD_DB[candidate]
         if smaller == 1:
-            single = next(iter(name_tokens if len(name_tokens) == 1 else cand_tokens))
-            head = candidate.split(",")[0].strip()
+            single = next(iter(name_tokens if name_len == 1 else cand_tokens))
             if len(single) >= 5 and single == head and (name_tokens <= cand_tokens or cand_tokens <= name_tokens):
                 return FOOD_DB[candidate]
 

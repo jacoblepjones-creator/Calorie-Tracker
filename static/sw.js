@@ -1,12 +1,12 @@
 /* Service worker for Cal AI — installs the app shell for offline support
    while keeping API data and HTML fresh via network-first routing. */
 
-const CACHE_NAME = "cal-ai-v34";
+const CACHE_NAME = "cal-ai-v36";
 const APP_SHELL = [
   "/",
-  "/static/manifest.json?v=27",
-  "/static/icon-180.png?v=27",
-  "/static/icon-192.png?v=27",
+  "/static/manifest.json?v=36",
+  "/static/icon-180.png?v=36",
+  "/static/icon-192.png?v=36",
 ];
 
 self.addEventListener("install", (event) => {
@@ -24,7 +24,7 @@ self.addEventListener("activate", (event) => {
   );
 });
 
-const NETWORK_ONLY_PREFIXES = ["/auth", "/diary", "/foods", "/barcode", "/health", "/ai-food", "/ai-coach", "/analyze-meal"];
+const NETWORK_ONLY_PREFIXES = ["/auth", "/diary", "/foods", "/barcode", "/health", "/ai-food", "/ai-coach", "/analyze-meal", "/fix-meal"];
 
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
@@ -65,7 +65,7 @@ self.addEventListener("fetch", (event) => {
           }
           return response;
         })
-        .catch(() => caches.match("/"));
+        .catch(() => caches.match(event.request, { ignoreSearch: true }).then((r) => r || Response.error()));
     })
   );
 });

@@ -2,8 +2,6 @@
 # In the Render dashboard: New → Blueprint → point it at the repo containing
 # this file. Then paste your free Gemini API key into the GOOGLE_API_KEY
 # environment variable (Dashboard → Environment). Never commit the key.
-# DATABASE_URL is set by hand in the dashboard (Supabase connection string)
-# — sync: false keeps this file from ever overwriting the dashboard value.
 services:
   - type: web
     name: cal-ai
@@ -15,6 +13,6 @@ services:
       - key: GOOGLE_API_KEY
         sync: false  # you paste the key in the Render dashboard
       - key: DATABASE_URL
-        sync: false  # Supabase connection string, set in the dashboard
+        sync: false  # paste your Supabase Session Pooler connection string in the Render dashboard
       - key: PYTHON_VERSION
         value: 3.12.0

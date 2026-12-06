@@ -825,6 +825,7 @@ def _merge_foods() -> list[dict]:
 
 
 FOODS: list[dict] = _merge_foods()
+_FOODS_BY_NAME: dict[str, dict] = {f["name"].lower(): f for f in FOODS}
 
 _SEARCH_CACHE: dict[int, tuple[str, tuple[str, ...], str, tuple[str, ...], bool]] = {}
 
@@ -938,8 +939,9 @@ def search(query: str, limit: int = 20, category: str = "") -> list:
 
 
 def get(name: str) -> dict | None:
-    """Exact (case-insensitive) lookup by name."""
-    for f in FOODS:
-        if f["name"].lower() == name.strip().lower():
-            return f
-    return None
+    """Exact (case-insensitive) O(1) lookup by name."""
+    return _FOODS_BY_NAME.get((name or "").strip().lower())
+
+
+for _f in FOODS:
+    _meta_for(_f)

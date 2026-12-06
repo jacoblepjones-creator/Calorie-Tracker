@@ -21,6 +21,8 @@ Production:   uvicorn main:app --host 0.0.0.0 --port $PORT
               (Render/HuggingFace set PORT; see render.yaml / Dockerfile)
 """
 
+import base64
+from datetime import datetime, timezone
 import json
 import os
 import re
@@ -28,12 +30,14 @@ import time
 import urllib.parse
 import urllib.request
 
-from fastapi import Depends, FastAPI, File, Header, HTTPException, UploadFile
+from fastapi import Depends, FastAPI, File, Header, HTTPException, Request, UploadFile
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from pathlib import Path
 from pydantic import BaseModel
+from sqlalchemy.exc import IntegrityError
 
 import ai_service
 import auth
@@ -43,6 +47,51 @@ import foods
 from models import FoodItem, MealAnalysis
 
 app = FastAPI(title="Calorie Tracking AI", version="0.1.0")
+app.add_middleware(GZipMiddleware, minimum_size=1000)
+
+_CSP_HEADER = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "media-src 'self' blob:; "
+    "connect-src 'self'; "
+    "font-src 'self' data:; "
+    "object-src 'none'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'self'; "
+    "form-action 'self'"
+)
+
+
+@app.middleware("http")
+async def _security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(self), microphone=(), geolocation=()")
+    response.headers.setdefault("Content-Security-Policy", _CSP_HEADER)
+    return response
+
+
+_ip_hits: dict[str, list[float]] = {}
+
+
+def _check_ip_rate_limit(request: Request, bucket: str, limit: int, window_s: int = 300) -> None:
+    """Bounded per-IP sliding-window rate limiter for auth and external lookups."""
+    host = (request.client.host if request.client else "") or "unknown"
+    key = f"{bucket}:{host}"
+    now = time.time()
+    if len(_ip_hits) > 2048:
+        stale = [k for k, ts in _ip_hits.items() if not ts or now - ts[-1] > 600]
+        for k in stale:
+            _ip_hits.pop(k, None)
+    hits = [t for t in _ip_hits.get(key, []) if now - t < window_s]
+    if len(hits) >= limit:
+        raise HTTPException(status_code=429, detail="Too many requests — please wait a few minutes and try again.")
+    hits.append(now)
+    _ip_hits[key] = hits
 
 # Serve the web UI: static/index.html is available at "/".
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -53,16 +102,6 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 def web_ui() -> FileResponse:
     """The phone-friendly web frontend (static/index.html)."""
     return FileResponse(STATIC_DIR / "index.html")
-
-
-@app.get("/sw.js", include_in_schema=False)
-def service_worker() -> FileResponse:
-    """Serve the service worker from the site root so its scope covers the
-    whole app (/), not just /static/ — a worker registered from
-    /static/sw.js can only control /static/*, so the page at / was never
-    covered and offline mode never worked."""
-    return FileResponse(STATIC_DIR / "sw.js", media_type="application/javascript")
-
 
 
 @app.on_event("startup")
@@ -88,10 +127,23 @@ def _bearer_token(authorization: str = Header(default="")) -> str:
     return authorization[7:]
 
 
+SESSION_TTL_SECONDS = 30 * 86400
+_VALID_DIARY_DATE_RE = re.compile(r"^(?:\d{4}-\d{2}-\d{2}|__goals__)$")
+_MAX_DIARY_BYTES = 512_000
+
+
 def current_user(token: str = Depends(_bearer_token), dbs=Depends(db.get_db)) -> db.User:
     sess = dbs.query(db.LoginSession).filter_by(token=token).first()
     if not sess:
         raise HTTPException(status_code=401, detail="Session expired — log in again.")
+    if sess.created_at is not None:
+        created = sess.created_at
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        if (datetime.now(timezone.utc) - created).total_seconds() > SESSION_TTL_SECONDS:
+            dbs.delete(sess)
+            dbs.commit()
+            raise HTTPException(status_code=401, detail="Session expired — log in again.")
     user = dbs.query(db.User).filter_by(id=sess.user_id).first()
     if not user:
         raise HTTPException(status_code=401, detail="Session expired — log in again.")
@@ -106,7 +158,8 @@ def _issue_token(dbs, user: db.User) -> str:
 
 
 @app.post("/auth/signup")
-def signup(body: AuthBody, dbs=Depends(db.get_db)) -> dict:
+def signup(body: AuthBody, request: Request, dbs=Depends(db.get_db)) -> dict:
+    _check_ip_rate_limit(request, "auth", limit=12, window_s=300)
     username = (body.username or "").strip().lower()
     if not auth.valid_username(username):
         raise HTTPException(status_code=400, detail="Username: 3–20 letters, numbers or _.")
@@ -126,10 +179,12 @@ def signup(body: AuthBody, dbs=Depends(db.get_db)) -> dict:
 
 
 @app.post("/auth/login")
-def login(body: AuthBody, dbs=Depends(db.get_db)) -> dict:
+def login(body: AuthBody, request: Request, dbs=Depends(db.get_db)) -> dict:
+    _check_ip_rate_limit(request, "auth", limit=12, window_s=300)
     username = (body.username or "").strip().lower()
     user = dbs.query(db.User).filter_by(username=username).first()
-    if not user or not auth.verify_password(body.password, user.pw_hash):
+    ok = auth.verify_password_constant_time(body.password, user.pw_hash if user else None)
+    if not user or not ok:
         raise HTTPException(status_code=401, detail="Wrong username or password.")
     return {"token": _issue_token(dbs, user), "username": username}
 
@@ -152,6 +207,8 @@ class DayBody(BaseModel):
 
 @app.get("/diary")
 def get_diary(date: str, user: db.User = Depends(current_user), dbs=Depends(db.get_db)) -> dict:
+    if not _VALID_DIARY_DATE_RE.fullmatch(date or ""):
+        raise HTTPException(status_code=400, detail="Invalid diary date.")
     day = dbs.query(db.Day).filter_by(user_id=user.id, date=date).first()
     return {"date": date, "data": day.data if day else None}
 
@@ -159,14 +216,28 @@ def get_diary(date: str, user: db.User = Depends(current_user), dbs=Depends(db.g
 @app.put("/diary")
 def put_diary(date: str, body: DayBody, user: db.User = Depends(current_user),
               dbs=Depends(db.get_db)) -> dict:
+    if not _VALID_DIARY_DATE_RE.fullmatch(date or ""):
+        raise HTTPException(status_code=400, detail="Invalid diary date.")
     if not isinstance(body.data, dict):
         raise HTTPException(status_code=400, detail="Bad day data.")
+    if len(json.dumps(body.data)) > _MAX_DIARY_BYTES:
+        raise HTTPException(status_code=413, detail="Diary entry too large.")
     day = dbs.query(db.Day).filter_by(user_id=user.id, date=date).first()
     if day:
         day.data = body.data
+        dbs.commit()
     else:
         dbs.add(db.Day(user_id=user.id, date=date, data=body.data))
-    dbs.commit()
+        try:
+            dbs.commit()
+        except IntegrityError:
+            dbs.rollback()
+            existing = dbs.query(db.Day).filter_by(user_id=user.id, date=date).first()
+            if existing:
+                existing.data = body.data
+                dbs.commit()
+            else:
+                raise
     return {"ok": True}
 
 
@@ -397,23 +468,32 @@ _CURATED_NAMES = {f["name"].lower() for f in foods.FOODS}  # curated foods win n
 _SEEN_SIGS: set = set()
 
 
-def _barcode_entry_to_food(entry: dict):
+_CORP_SUFFIX_RE = re.compile(r"\b(SA/NV|B\.V\.|GmbH|Inc\.?|Ltd\.?|S\.A\.|LLC|Co\.?)\b")
+
+
+def _barcode_entry_to_food(entry: dict, _already_clean: bool = False):
     """Convert one barcode product into the /foods shape (brand first), or
     None if it should be skipped (no name, curated name clash, duplicate)."""
     name = (entry.get("name") or "").strip()
     if not name:
         return None
     brand = (entry.get("brand") or "").strip()
-    brand = re.sub(r"\b(SA/NV|B\.V\.|GmbH|Inc\.?|Ltd\.?|S\.A\.|LLC|Co\.?)\b", "", brand).strip(" ,")
+    brand = _CORP_SUFFIX_RE.sub("", brand).strip(" ,")
     if brand and brand.isupper():
         brand = brand.title()
     if brand and brand.lower() not in name.lower():
         name = f"{brand} {name}"
     if name.lower() in _CURATED_NAMES:
         return None
-    kcal, protein, carbs, fat = sanitize_nutrition(
-        entry.get("kcal"), entry.get("protein"), entry.get("carbs"), entry.get("fat")
-    )
+    if _already_clean:
+        kcal = float(entry.get("kcal") or 0)
+        protein = float(entry.get("protein") or 0)
+        carbs = float(entry.get("carbs") or 0)
+        fat = float(entry.get("fat") or 0)
+    else:
+        kcal, protein, carbs, fat = sanitize_nutrition(
+            entry.get("kcal"), entry.get("protein"), entry.get("carbs"), entry.get("fat")
+        )
     sig = (name.lower(), kcal, protein, carbs, fat)
     if sig in _SEEN_SIGS:
         return None
@@ -439,7 +519,7 @@ def _load_barcode_foods() -> list:
     every scannable product is also searchable by name."""
     out = []
     for entry in BARCODE_SEED.values():
-        food = _barcode_entry_to_food(entry)
+        food = _barcode_entry_to_food(entry, _already_clean=True)
         if food:
             out.append(food)
     return out
@@ -473,8 +553,9 @@ def list_foods(q: str = "", limit: int = 50, category: str = "") -> dict:
 
 
 @app.get("/foods/online")
-def search_foods_online(q: str = "", limit: int = 20) -> dict:
+def search_foods_online(request: Request, q: str = "", limit: int = 20) -> dict:
     """Live packaged-food search via Open Food Facts for items not in local DB."""
+    _check_ip_rate_limit(request, "off", limit=40, window_s=300)
     query = " ".join((q or "").split())
     if len(query) < 2:
         raise HTTPException(status_code=400, detail="Enter at least 2 characters to search online.")
@@ -488,7 +569,7 @@ def search_foods_online(q: str = "", limit: int = 20) -> dict:
     req = urllib.request.Request(url, headers={"User-Agent": "CalAI/0.2"})
     try:
         with urllib.request.urlopen(req, timeout=10) as resp:
-            data = json.load(resp)
+            data = json.loads(resp.read(1_500_000))
     except Exception:
         raise HTTPException(status_code=502, detail="Couldn't reach the online food database — try again.")
 
@@ -534,27 +615,22 @@ class AIFoodBody(BaseModel):
 _AI_FOOD_LIMIT = 30  # searches per user per hour
 _AI_FOOD_WINDOW = 3600  # seconds
 _ai_food_hits: dict = {}
-_ai_coach_hits: dict = {}
-_ai_edit_hits: dict = {}
 
 
-def _check_ai_rate_limit(user_id: int, what: str = "search", bucket: dict | None = None) -> None:
-    """Record one AI call for this user; 429 when over the hourly cap.
-
-    One shared hourly bucket covers searches and scans alike — both burn
-    the same Gemini quota, and the app has a single account anyway. Coach
-    questions get their own bucket so chatting can't starve scans/searches."""
-    if bucket is None:
-        bucket = _ai_food_hits
+def _check_ai_rate_limit(user_id: int) -> None:
+    """Record one AI call for this user; 429 when over the hourly cap."""
     now = time.time()
-    hits = [t for t in bucket.get(user_id, []) if now - t < _AI_FOOD_WINDOW]
+    if len(_ai_food_hits) > 1024:
+        for k in [k for k, ts in _ai_food_hits.items() if not ts or now - ts[-1] >= _AI_FOOD_WINDOW]:
+            _ai_food_hits.pop(k, None)
+    hits = [t for t in _ai_food_hits.get(user_id, []) if now - t < _AI_FOOD_WINDOW]
     if len(hits) >= _AI_FOOD_LIMIT:
         raise HTTPException(
             status_code=429,
-            detail=f"Slow down — you've hit the AI {what} limit for this hour.",
+            detail="Slow down — you've hit the AI search limit for this hour.",
         )
     hits.append(now)
-    bucket[user_id] = hits
+    _ai_food_hits[user_id] = hits
 
 
 @app.post("/ai-food")
@@ -597,7 +673,7 @@ class AICoachBody(BaseModel):
 
 
 _AI_COACH_LIMIT = 15  # coach calls per user per hour to keep token spend low
-_ai_coach_ideas_hits: dict = {}
+_ai_coach_hits: dict = {}
 
 
 def _local_coach_fallback(body: AICoachBody, craving: str) -> dict:
@@ -659,14 +735,14 @@ def ai_coach(body: AICoachBody, user=Depends(current_user)) -> dict:
     """Token-light AI meal coach: builds a compact ~120-token digest from the
     user's logged macros and usual foods and returns 3 meal ideas."""
     now = time.time()
-    hits = [t for t in _ai_coach_ideas_hits.get(user.id, []) if now - t < _AI_FOOD_WINDOW]
+    hits = [t for t in _ai_coach_hits.get(user.id, []) if now - t < _AI_FOOD_WINDOW]
     if len(hits) >= _AI_COACH_LIMIT:
         raise HTTPException(
             status_code=429,
             detail="Coach is resting — you've hit the hourly suggestion limit.",
         )
     hits.append(now)
-    _ai_coach_ideas_hits[user.id] = hits
+    _ai_coach_hits[user.id] = hits
 
     meal = (body.meal or "meal").strip()[:16]
     vibe = (body.vibe or "balanced").strip()[:24]
@@ -712,98 +788,192 @@ def ai_coach(body: AICoachBody, user=Depends(current_user)) -> dict:
         return _local_coach_fallback(body, craving)
 
 
-class CoachAskBody(BaseModel):
-    question: str
-    context: dict = {}
+class FixIngredientIn(BaseModel):
+    id: str = ""
+    name: str
+    grams: float = 0
+    calories: float = 0
+    protein: float = 0
+    carbs: float = 0
+    fat: float = 0
 
 
-@app.post("/coach-ask")
-def coach_ask(body: CoachAskBody, user=Depends(current_user)) -> dict:
-    """Coach questions the on-device engine can't answer: ask Gemini, grounded
-    in the diary context the app sends along. Login-only, own rate bucket
-    (30/hour) so chatting can't starve scans or food search."""
-    question = " ".join((body.question or "").split())
-    if len(question) < 3:
-        raise HTTPException(status_code=400, detail="Ask the coach something first.")
-    if len(question) > 500:
-        raise HTTPException(status_code=400, detail="Keep the question under 500 characters.")
-    _check_ai_rate_limit(user.id, "coach question", _ai_coach_hits)
+class FixMealBody(BaseModel):
+    meal_title: str = "Meal"
+    instruction: str
+    ingredients: list[FixIngredientIn] = []
+    image_b64: str | None = None
+
+
+def _local_fix_meal_fallback(body: FixMealBody, instruction: str) -> dict:
+    """Best-effort local fallback using the 5,500+ food DB when Gemini is
+    unavailable, so common Fix It edits (add/swap/remove) still work."""
+    low = instruction.strip().lower()
+    ops = []
+    summary = ""
+
+    def _find_ing(query: str):
+        q = re.sub(r"^(?:the|my|a|an)\s+", "", query.strip().lower())
+        for ing in body.ingredients:
+            nm = (ing.name or "").lower()
+            if q and (q in nm or nm in q):
+                return ing
+        for tok in re.findall(r"[a-z]{3,}", q):
+            for ing in body.ingredients:
+                if tok in (ing.name or "").lower():
+                    return ing
+        return None
+
+    def _lookup_food(query: str):
+        q = re.sub(r"^(?:some|a|an|the|of|my|extra|more)\s+", "", query.strip(), flags=re.I).strip(" .,!?")
+        hits = foods.search_foods(ALL_FOODS, q, limit=5) if q else []
+        if not hits and q:
+            toks = [t for t in re.findall(r"[a-zA-Z]{3,}", q) if t.lower() not in ("also", "bowl", "plate", "meal", "dish", "there", "have")]
+            if toks:
+                hits = foods.search_foods(ALL_FOODS, " ".join(toks[-2:]), limit=5) or foods.search_foods(ALL_FOODS, toks[-1], limit=5)
+        return hits[0] if hits else None
+
+    m_swap = re.search(r"\b(?:swap|replace|change|switch)\s+(.+?)\s+(?:for|with|to)\s+(.+)", low)
+    m_rem = re.search(r"\b(?:remove|delete|drop|without|no)\s+(.+)", low)
+    if m_swap:
+        old_q, new_q = m_swap.group(1), m_swap.group(2)
+        target = _find_ing(old_q)
+        rep = _lookup_food(new_q)
+        if target and rep:
+            g = float(target.grams or rep.get("serving_g") or 100)
+            k = g / 100.0
+            ops.append({
+                "op": "update",
+                "target_id": target.id,
+                "name": rep["name"][:80],
+                "grams": round(g, 1),
+                "calories": round(float(rep.get("kcal") or 0) * k, 1),
+                "protein_g": round(float(rep.get("protein") or 0) * k, 1),
+                "carbs_g": round(float(rep.get("carbs") or 0) * k, 1),
+                "fat_g": round(float(rep.get("fat") or 0) * k, 1),
+            })
+            summary = f"Swapped {target.name} for {rep['name']}"[:90]
+    elif m_rem:
+        target = _find_ing(m_rem.group(1))
+        if target:
+            ops.append({
+                "op": "remove",
+                "target_id": target.id,
+                "name": target.name[:80],
+                "grams": 0,
+                "calories": 0,
+                "protein_g": 0,
+                "carbs_g": 0,
+                "fat_g": 0,
+            })
+            summary = f"Removed {target.name}"[:90]
+    else:
+        g_match = re.search(r"(\d+(?:\.\d+)?)\s*(?:g|grams?)\b", low)
+        oz_match = re.search(r"(\d+(?:\.\d+)?)\s*oz\b", low)
+        tbsp_match = re.search(r"(\d+(?:\.\d+)?)\s*(?:tbsp|tablespoons?)\b", low)
+        is_half = bool(re.search(r"\b(?:half|1/2|0\.5)\b", low))
+        is_double = bool(re.search(r"\b(?:double|2x)\b", low))
+        q_clean = re.sub(
+            r"\b(?:add|also|there(?:'s| is)?|plus|with|put|include|in the bowl|on the plate|on top|of|half|1/2|double|a|an|the)\b",
+            " ",
+            low,
+        )
+        q_clean = re.sub(r"\d+(?:\.\d+)?\s*(?:g|grams?|oz|tbsp|tablespoons?|cups?)?\b", " ", q_clean)
+        q_clean = " ".join(q_clean.split())
+        hit = _lookup_food(q_clean)
+        if hit:
+            sg = float(hit.get("serving_g") or 100)
+            if g_match:
+                g = float(g_match.group(1))
+            elif oz_match:
+                g = float(oz_match.group(1)) * 28.3495
+            elif tbsp_match:
+                g = float(tbsp_match.group(1)) * 15.0
+            elif is_half:
+                g = sg * 0.5
+            elif is_double:
+                g = sg * 2.0
+            else:
+                g = sg
+            g = max(1.0, min(5000.0, g))
+            k = g / 100.0
+            ops.append({
+                "op": "add",
+                "target_id": "",
+                "name": hit["name"][:80],
+                "grams": round(g, 1),
+                "calories": round(float(hit.get("kcal") or 0) * k, 1),
+                "protein_g": round(float(hit.get("protein") or 0) * k, 1),
+                "carbs_g": round(float(hit.get("carbs") or 0) * k, 1),
+                "fat_g": round(float(hit.get("fat") or 0) * k, 1),
+            })
+            summary = f"Added {round(g)}g {hit['name']}"[:90]
+
+    if not ops:
+        raise HTTPException(
+            status_code=503,
+            detail="AI Fix It couldn't apply that right now — try '+ Add Ingredient' or rewording.",
+        )
+    return {
+        "meal_title": (body.meal_title or "Meal")[:80],
+        "summary": summary or "Updated ingredients",
+        "operations": ops,
+    }
+
+
+@app.post("/fix-meal")
+def fix_meal(body: FixMealBody, user=Depends(current_user)) -> dict:
+    """AI-assisted 'Fix It' correction for a meal's ingredient breakdown."""
+    raw_inst = " ".join((body.instruction or "").split())
+    if len(raw_inst) < 2:
+        raise HTTPException(status_code=400, detail="Tell Fix It what to add, swap, or remove.")
+    if len(raw_inst) > 300:
+        raise HTTPException(status_code=400, detail="Keep Fix It instructions under 300 characters.")
     try:
-        return {"answer": ai_service.answer_coach(question, body.context or {})}
-    except ai_service.AIUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc))
-    except Exception as exc:  # noqa: BLE001
-        print(f"AI coach failed: {exc}", flush=True)
-        raise HTTPException(status_code=502, detail=f"The AI couldn't answer that ({str(exc)[:200]}).")
+        safe_inst = ai_service.sanitize_user_food_text(raw_inst, max_len=300)
+    except ai_service.PromptInjectionBlocked:
+        raise HTTPException(status_code=400, detail="Please enter food or ingredient corrections only.")
 
+    _check_ai_rate_limit(user.id)
 
-class AIEditBody(BaseModel):
-    items: list = []
-    text: str = ""
-    prior_notes: list = []
-
-
-def _sanitize_edit_items(raw: list) -> list:
-    """Coerce the client's item list into the shape apply_ai_edit expects:
-    dicts with a name and non-negative numbers. Raises 400 on an empty or
-    unusable list — the AI has nothing to fix then."""
-    if not isinstance(raw, list) or not raw:
-        raise HTTPException(status_code=400, detail="Nothing to edit yet.")
-    if len(raw) > 12:
-        raise HTTPException(status_code=400, detail="Too many items to edit at once.")
-    out = []
-    for it in raw:
-        if not isinstance(it, dict) or not (it.get("name") or "").strip():
-            continue
-        vals = {}
-        for key in ("calories", "protein", "carbs", "fat"):
-            try:
-                vals[key] = max(0.0, float(it.get(key) or 0))
-            except (TypeError, ValueError):
-                vals[key] = 0.0
-        w = it.get("weight_g")
+    cur_ings = []
+    for ing in (body.ingredients or [])[:30]:
         try:
-            weight_g = float(w) if w is not None and float(w) > 0 else None
-        except (TypeError, ValueError):
-            weight_g = None
-        out.append({
-            "name": (it.get("name") or "").strip(),
-            "weight_g": weight_g,
-            "calories": round(vals["calories"], 1),
-            "protein": round(vals["protein"], 1),
-            "carbs": round(vals["carbs"], 1),
-            "fat": round(vals["fat"], 1),
-            "quantity_label": (it.get("quantity_label") or "").strip() or None,
+            safe_nm = ai_service.sanitize_user_food_text(ing.name or "", max_len=80)
+        except ai_service.PromptInjectionBlocked:
+            safe_nm = "Ingredient"
+        cur_ings.append({
+            "id": str(ing.id or "")[:40],
+            "name": safe_nm or "Ingredient",
+            "grams": round(max(0.0, float(ing.grams or 0)), 1),
+            "calories": round(max(0.0, float(ing.calories or 0)), 1),
+            "protein_g": round(max(0.0, float(ing.protein or 0)), 1),
+            "carbs_g": round(max(0.0, float(ing.carbs or 0)), 1),
+            "fat_g": round(max(0.0, float(ing.fat or 0)), 1),
         })
-    if not out:
-        raise HTTPException(status_code=400, detail="Nothing to edit yet.")
-    return out
 
+    img_bytes = None
+    if body.image_b64 and len(body.image_b64) <= 5_000_000:
+        try:
+            raw_b64 = body.image_b64.split(",", 1)[-1]
+            img_bytes = base64.b64decode(raw_b64, validate=False)
+        except Exception:
+            img_bytes = None
 
-@app.post("/ai-edit")
-def ai_edit(body: AIEditBody, user=Depends(current_user)) -> dict:
-    """AI Edit: correct a scanned or logged meal in plain words, with the
-    real AI (same Gemini tiers as /ai-food). Login-only, own rate bucket
-    (30/hour) so edits can't starve scans or food search. When the AI is
-    down, the app falls back to its on-device parser instead of failing."""
-    text = " ".join((body.text or "").split())
-    if len(text) < 3:
-        raise HTTPException(status_code=400, detail="Say what to fix first.")
-    if len(text) > 300:
-        raise HTTPException(status_code=400, detail="Keep the fix under 300 characters.")
-    items = _sanitize_edit_items(body.items or [])
-    notes = [str(n) for n in (body.prior_notes or []) if str(n).strip()][:10]
-    _check_ai_rate_limit(user.id, "AI edit", _ai_edit_hits)
+    payload = {
+        "meal_title": (body.meal_title or "Meal")[:80],
+        "current_ingredients": cur_ings,
+        "untrusted_fix_instruction": safe_inst,
+    }
     try:
-        return ai_service.apply_ai_edit(items, text, notes)
-    except ai_service.AIUnavailable as exc:
-        raise HTTPException(status_code=503, detail=str(exc))
-    except Exception as exc:  # noqa: BLE001
-        print(f"AI edit failed: {exc}", flush=True)
-        raise HTTPException(status_code=502, detail=f"The AI couldn't apply that fix ({str(exc)[:200]}).")
-
-
-
+        return ai_service.fix_meal_ingredients(payload, image_bytes=img_bytes)
+    except ai_service.PromptInjectionBlocked:
+        raise HTTPException(status_code=400, detail="Please enter food or ingredient corrections only.")
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 — fall back to local DB parser
+        print(f"AI fix-meal fallback triggered ({exc})", flush=True)
+        return _local_fix_meal_fallback(body, safe_inst)
 
 
 def _should_persist_barcode(result: dict) -> bool:
@@ -818,9 +988,10 @@ def _should_persist_barcode(result: dict) -> bool:
 
 
 @app.get("/barcode/{code}")
-def barcode_lookup(code: str, dbs=Depends(db.get_db)) -> dict:
+def barcode_lookup(code: str, request: Request, dbs=Depends(db.get_db)) -> dict:
     """Packaged-food lookup by barcode with UPC-A/EAN-13/UPC-E variant matching,
     kJ/kcal sanitization, and per-serving fallback for US nutrition labels."""
+    _check_ip_rate_limit(request, "off", limit=40, window_s=300)
     code = "".join(c for c in code if c.isdigit())
     if not 4 <= len(code) <= 20:
         raise HTTPException(status_code=400, detail="That doesn't look like a barcode.")
@@ -857,7 +1028,7 @@ def barcode_lookup(code: str, dbs=Depends(db.get_db)) -> dict:
         req = urllib.request.Request(url, headers={"User-Agent": "CalAI/0.2"})
         try:
             with urllib.request.urlopen(req, timeout=15) as resp:
-                resp_data = json.load(resp)
+                resp_data = json.loads(resp.read(1_500_000))
         except Exception:
             if cand == candidates[-1] and data is None:
                 raise HTTPException(status_code=502, detail="Couldn't reach the barcode database — try again.")
@@ -882,32 +1053,46 @@ def barcode_lookup(code: str, dbs=Depends(db.get_db)) -> dict:
             for cand in candidates:
                 BARCODE_INDEX.setdefault(cand, entry)
             food = _barcode_entry_to_food(entry)
-            if food:
+            if food and len(ALL_FOODS) < 35000:
                 ALL_FOODS.append(food)
         except Exception:  # noqa: BLE001 — e.g. a concurrent scan saved it first
             dbs.rollback()
     return result
 
 
-def _build_food_item(ai_item: dict):
-    """Apply the hybrid logic to one AI-detected item, or None to skip it.
+MAX_IMAGE_BYTES = 12 * 1024 * 1024
+
+
+def _looks_like_image(data: bytes) -> bool:
+    """Verify actual image magic bytes instead of trusting spoofable Content-Type."""
+    if len(data) < 12:
+        return False
+    return (
+        data.startswith(b"\xff\xd8\xff")
+        or data.startswith(b"\x89PNG\r\n\x1a\n")
+        or data.startswith((b"GIF87a", b"GIF89a"))
+        or (data.startswith(b"RIFF") and data[8:12] == b"WEBP")
+        or b"ftyp" in data[4:12]
+    )
+
+
+def _build_food_item(ai_item: dict) -> FoodItem:
+    """Apply the hybrid logic to one AI-detected item.
 
     ai_item comes from the AI JSON: name, confidence, weight_g, calories,
-    macros{protein, carbs, fat}. The AI's numbers are untrusted: a missing
-    or zero weight can't be turned into a FoodItem (weight must be > 0),
-    so such items are skipped instead of failing the whole scan; confidence
-    is clamped into 0–1 (the model sometimes answers 85 for 85%); negative
-    calories/macros/cups are clamped to 0.
+    macros{protein, carbs, fat}.
     """
-    name = ai_item.get("name", "unknown food")
-    weight_g = float(ai_item.get("weight_g", 0) or 0)
-    if weight_g <= 0:
-        return None
-    confidence = min(1.0, max(0.0, float(ai_item.get("confidence", 0) or 0)))
-    cups = max(0.0, float(ai_item.get("volume_cups", 0) or 0))
+    name = (ai_item.get("name") or "unknown food").strip()[:80] or "unknown food"
+    raw_w = float(ai_item.get("weight_g") or 0)
+    weight_g = max(1.0, min(10000.0, raw_w if raw_w > 0 else 100.0))
+    confidence = float(ai_item.get("confidence") or 0)
+    if confidence > 1.0:
+        confidence = confidence / 100.0
+    confidence = max(0.0, min(1.0, confidence))
+    cups = max(0.0, float(ai_item.get("volume_cups") or 0))
 
     verified = food_db.get_verified(name)
-    if verified is not None:
+    if verified is not None and weight_g > 0:
         # MATCH: trust the database, scale its per-100g values to the
         # AI-estimated weight.
         scale = weight_g / 100.0
@@ -916,17 +1101,14 @@ def _build_food_item(ai_item: dict):
             estimated_weight_g=weight_g,
             estimated_cups=cups,
             confidence_score=confidence,
-            calories=round(verified["calories"] * scale, 1),
-            protein_g=round(verified["protein"] * scale, 1),
-            carbs_g=round(verified["carbs"] * scale, 1),
-            fat_g=round(verified["fat"] * scale, 1),
+            calories=round(max(0.0, verified["calories"] * scale), 1),
+            protein_g=round(max(0.0, verified["protein"] * scale), 1),
+            carbs_g=round(max(0.0, verified["carbs"] * scale), 1),
+            fat_g=round(max(0.0, verified["fat"] * scale), 1),
             verification_status="verified",
         )
 
-    # NO MATCH: use the AI's own estimates, scaled to the estimated weight.
-    # (The AI's calories are for the portion it saw; we keep them as-is
-    # when weight is missing, otherwise scale proportionally is unnecessary
-    # because the AI already estimated for that portion.)
+    # NO MATCH: use the AI's own estimates for the portion it saw.
     macros = ai_item.get("macros", {}) or {}
     return FoodItem(
         detected_name=name,
@@ -941,45 +1123,31 @@ def _build_food_item(ai_item: dict):
     )
 
 
-# Photo scans burn the same Gemini quota as AI search, so this endpoint is
-# login-only, rate-limited, and size-capped like /ai-food — an open endpoint
-# would let anyone with the public URL spend the owner's quota.
-_MAX_SCAN_BYTES = 10 * 1024 * 1024  # 10 MB; phone photos are smaller
-
-
 @app.post("/analyze-meal", response_model=MealAnalysis)
-def analyze_meal(image: UploadFile = File(...), user=Depends(current_user)) -> MealAnalysis:
-    """Upload a meal photo and get back its nutrition breakdown.
-
-    Plain def (not async): FastAPI runs sync endpoints in a threadpool, so
-    the blocking multi-model scan can't freeze the single Render worker for
-    every other request meanwhile.
-    """
+async def analyze_meal(
+    image: UploadFile = File(...),
+    user: db.User = Depends(current_user),
+) -> MealAnalysis:
+    """Upload a meal photo and get back its nutrition breakdown."""
     if not image.content_type or not image.content_type.startswith("image/"):
         raise HTTPException(status_code=400, detail="Please upload an image file.")
-    _check_ai_rate_limit(user.id, "scan")
 
-    image_bytes = image.file.read(_MAX_SCAN_BYTES + 1)
-    if len(image_bytes) > _MAX_SCAN_BYTES:
-        raise HTTPException(status_code=413, detail="That photo is over 10 MB — try a smaller one.")
+    image_bytes = await image.read(MAX_IMAGE_BYTES + 1)
     if not image_bytes:
         raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+    if len(image_bytes) > MAX_IMAGE_BYTES:
+        raise HTTPException(status_code=413, detail="Photo is too large — keep it under 12 MB.")
+    if not _looks_like_image(image_bytes):
+        raise HTTPException(status_code=400, detail="That file doesn't look like a supported photo.")
 
-    try:
-        ai_result = ai_service.analyze_meal_image(image_bytes)
-    except Exception as exc:  # noqa: BLE001 — every AI tier failed
-        # Never silently log a fake meal: a dead AI is a 503, not a result.
-        print(f"Meal scan failed on all AI tiers: {exc}", flush=True)
-        raise HTTPException(status_code=503, detail="The AI couldn't analyze this photo right now — try again.")
+    _check_ai_rate_limit(user.id)
+    ai_result = ai_service.analyze_meal_image(image_bytes)
 
-    raw_items = ai_result.get("items", [])
-    items = [item for item in (_build_food_item(i) for i in raw_items) if item is not None]
+    items = [_build_food_item(item) for item in ai_result.get("items", [])]
 
     # No food visible: say so plainly instead of returning an empty breakdown.
-    # (Only when the AI itself saw nothing — items skipped for bad numbers
-    # keep the AI's title rather than claiming no food was there.)
     meal_title = ai_result.get("meal_title", "Meal")
-    if not raw_items:
+    if not items:
         meal_title = "No food detected"
 
     return MealAnalysis(
