@@ -1,12 +1,12 @@
 /* Service worker for Cal AI — installs the app shell for offline support
    while keeping API data and HTML fresh via network-first routing. */
 
-const CACHE_NAME = "cal-ai-v37";
+const CACHE_NAME = "cal-ai-v38";
 const APP_SHELL = [
   "/",
-  "/static/manifest.json?v=37",
-  "/static/icon-180.png?v=37",
-  "/static/icon-192.png?v=37",
+  "/static/manifest.json?v=38",
+  "/static/icon-180.png?v=38",
+  "/static/icon-192.png?v=38",
 ];
 
 self.addEventListener("install", (event) => {

@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Cal AI — Nutrition Journal</title>
-<link rel="manifest" href="/static/manifest.json?v=37">
-<link rel="icon" type="image/png" href="/static/icon-180.png?v=37">
-<link rel="apple-touch-icon" href="/static/icon-180.png?v=37">
+<link rel="manifest" href="/static/manifest.json?v=38">
+<link rel="icon" type="image/png" href="/static/icon-180.png?v=38">
+<link rel="apple-touch-icon" href="/static/icon-180.png?v=38">
 <meta name="theme-color" content="#5A7D2C">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -4568,7 +4568,15 @@ document.addEventListener("visibilitychange", () => {
   renderDiary();
 })();
 if ("serviceWorker" in navigator) {
-  window.addEventListener("load", () => navigator.serviceWorker.register("/static/sw.js").catch(() => {}));
+  let swRefreshing = false;
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (!swRefreshing) { swRefreshing = true; location.reload(); }
+  });
+  window.addEventListener("load", () => {
+    navigator.serviceWorker.register("/static/sw.js?v=38", { updateViaCache: "none" })
+      .then((reg) => reg.update().catch(() => {}))
+      .catch(() => {});
+  });
 }
 </script>
 </body>
