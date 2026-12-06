@@ -308,7 +308,10 @@ FOOD_SEARCH_INSTRUCTION = (
     "If you know the real nutrition label for it, use the label values and set "
     "is_estimate to false. Otherwise give your best estimate and set is_estimate "
     "to true. Give nutrition for ONE serving and its weight in grams (ml as g "
-    "for drinks). Output ONLY valid JSON."
+    "for drinks). ALSO break the meal down into its individual 'ingredients' "
+    "(e.g. oats, greek yogurt, honey, blueberries each as separate items with "
+    "grams, calories, protein_g, carbs_g, fat_g summing to the meal total; for a "
+    "single packaged item return 1 ingredient). Output ONLY valid JSON."
 )
 
 FOOD_SEARCH_SCHEMA = {
@@ -322,10 +325,25 @@ FOOD_SEARCH_SCHEMA = {
         "carbs_g": {"type": "number"},
         "fat_g": {"type": "number"},
         "is_estimate": {"type": "boolean"},
+        "ingredients": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "grams": {"type": "number"},
+                    "calories": {"type": "number"},
+                    "protein_g": {"type": "number"},
+                    "carbs_g": {"type": "number"},
+                    "fat_g": {"type": "number"},
+                },
+                "required": ["name", "grams", "calories", "protein_g", "carbs_g", "fat_g"],
+            },
+        },
     },
     "required": [
         "name", "serving_label", "serving_g", "calories",
-        "protein_g", "carbs_g", "fat_g", "is_estimate",
+        "protein_g", "carbs_g", "fat_g", "is_estimate", "ingredients",
     ],
 }
 
@@ -362,14 +380,42 @@ def describe_food(description: str) -> dict:
     if kcal100 > 905:  # nothing has more than ~900 kcal/100g (pure fat)
         raise ValueError("AI returned impossible calories")
     label = _clean_output_text(data.get("serving_label") or "", 40) or f"{round(serving_g)} g"
+    clean_name = _clean_output_text(data.get("name") or safe_desc, 80) or safe_desc[:80]
+    ings_out = []
+    for raw_ing in (data.get("ingredients") or [])[:20]:
+        ig = max(1.0, min(5000.0, float(raw_ing.get("grams") or 0) or 100.0))
+        ip = max(0.0, float(raw_ing.get("protein_g") or 0))
+        ic = max(0.0, float(raw_ing.get("carbs_g") or 0))
+        ifa = max(0.0, float(raw_ing.get("fat_g") or 0))
+        ical = max(0.0, float(raw_ing.get("calories") or 0))
+        if ical <= 0 and (ip or ic or ifa):
+            ical = round(ip * 4.0 + ic * 4.0 + ifa * 9.0, 1)
+        ings_out.append({
+            "name": _clean_output_text(raw_ing.get("name") or "Ingredient", 80) or "Ingredient",
+            "grams": round(ig, 1),
+            "calories": round(ical, 1),
+            "protein": round(ip, 1),
+            "carbs": round(ic, 1),
+            "fat": round(ifa, 1),
+        })
+    if not ings_out:
+        ings_out.append({
+            "name": clean_name,
+            "grams": round(serving_g, 1),
+            "calories": round(vals["calories"], 1),
+            "protein": round(vals["protein_g"], 1),
+            "carbs": round(vals["carbs_g"], 1),
+            "fat": round(vals["fat_g"], 1),
+        })
     return {
-        "name": _clean_output_text(data.get("name") or safe_desc, 80) or safe_desc[:80],
+        "name": clean_name,
         "kcal": round(kcal100, 1),
         "protein": round(vals["protein_g"] * k, 1),
         "carbs": round(vals["carbs_g"] * k, 1),
         "fat": round(vals["fat_g"] * k, 1),
         "serving": label,
         "serving_g": int(serving_g) if serving_g == int(serving_g) else round(serving_g, 1),
+        "ingredients": ings_out,
         "ai": True,
         "estimate": bool(data.get("is_estimate")),
     }
