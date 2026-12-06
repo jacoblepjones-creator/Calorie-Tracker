@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Cal AI — Nutrition Journal</title>
-<link rel="manifest" href="/static/manifest.json?v=36">
-<link rel="icon" type="image/png" href="/static/icon-180.png?v=36">
-<link rel="apple-touch-icon" href="/static/icon-180.png?v=36">
+<link rel="manifest" href="/static/manifest.json?v=37">
+<link rel="icon" type="image/png" href="/static/icon-180.png?v=37">
+<link rel="apple-touch-icon" href="/static/icon-180.png?v=37">
 <meta name="theme-color" content="#5A7D2C">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -4047,7 +4047,26 @@ promptGoBtn.addEventListener("click", async () => {
     const d = await api("/ai-food", { method: "POST", body: JSON.stringify({ description }) });
     promptInput.value = "";
     closeSheet("prompt-backdrop");
-    openPortion(d, { meal: chosenMeal });
+    const sg = Number(d.serving_g) || 100;
+    const k = sg / 100;
+    const ings = Array.isArray(d.ingredients) && d.ingredients.length
+      ? d.ingredients.map((ing) => makeIngredient({ ...ing, status: "ai_estimated" }))
+      : [makeIngredient({
+          name: d.name || description,
+          grams: sg,
+          calories: (Number(d.kcal) || 0) * k,
+          protein: (Number(d.protein) || 0) * k,
+          carbs: (Number(d.carbs) || 0) * k,
+          fat: (Number(d.fat) || 0) * k,
+          status: "ai_estimated",
+        })];
+    openMealEditor({
+      mode: "scan",
+      mealSlot: chosenMeal,
+      title: d.name || "Meal",
+      photoURL: "",
+      ingredients: ings,
+    });
   } catch (err) {
     if (err.message !== "unauthorized") toast(err.message || "Couldn't reach AI");
   } finally {
