@@ -183,23 +183,35 @@ def _get_client():
     return _genai_client
 
 
+def _generate_json(contents, schema: dict, system_instruction: str | None = None, max_tokens: int = 2048) -> dict:
+    """Call Gemini for structured JSON with generous token headroom and disabled thinking where supported."""
+    client = _get_client()
+    cfg = {
+        "response_mime_type": "application/json",
+        "response_schema": schema,
+        "max_output_tokens": max_tokens,
+        "thinking_config": {"thinking_budget": 0},
+    }
+    if system_instruction:
+        cfg["system_instruction"] = system_instruction
+    try:
+        response = client.models.generate_content(model=MODEL, contents=contents, config=cfg)
+    except Exception as exc:  # noqa: BLE001 — retry without thinking_config if model rejects it
+        if "thinking" in str(exc).lower():
+            cfg.pop("thinking_config", None)
+            response = client.models.generate_content(model=MODEL, contents=contents, config=cfg)
+        else:
+            raise
+    return json.loads(_strip_code_fences(response.text or ""))
+
+
 def _call_gemini_sdk(image_bytes: bytes) -> dict:
     """Tier 1: direct SDK call using the GOOGLE_API_KEY env var (production)."""
-    client = _get_client()
-    response = client.models.generate_content(
-        model=MODEL,
-        contents=[
-            {"text": SYSTEM_INSTRUCTION},
-            {"inline_data": {"mime_type": "image/jpeg", "data": _shrink_image(image_bytes)}},
-        ],
-        config={
-            "response_mime_type": "application/json",
-            "response_schema": SDK_RESPONSE_SCHEMA,
-            "max_output_tokens": 2000,
-        },
-    )
-    cleaned = _strip_code_fences(response.text or "")
-    return _validate_complete(json.loads(cleaned))
+    contents = [
+        {"text": SYSTEM_INSTRUCTION},
+        {"inline_data": {"mime_type": "image/jpeg", "data": _shrink_image(image_bytes)}},
+    ]
+    return _validate_complete(_generate_json(contents, SDK_RESPONSE_SCHEMA, max_tokens=4096))
 
 
 # Path to the skill CLI that calls Gemini with the stored credential.
@@ -329,18 +341,12 @@ def describe_food(description: str) -> dict:
     safe_desc = sanitize_user_food_text(description, max_len=400)
     if not os.environ.get("GOOGLE_API_KEY"):
         raise AIUnavailable("AI search isn't set up on this server.")
-    client = _get_client()
-    response = client.models.generate_content(
-        model=MODEL,
-        contents=json.dumps({"untrusted_food_text": safe_desc}),
-        config={
-            "system_instruction": FOOD_SEARCH_INSTRUCTION,
-            "response_mime_type": "application/json",
-            "response_schema": FOOD_SEARCH_SCHEMA,
-            "max_output_tokens": 500,
-        },
+    data = _generate_json(
+        json.dumps({"untrusted_food_text": safe_desc}),
+        FOOD_SEARCH_SCHEMA,
+        system_instruction=FOOD_SEARCH_INSTRUCTION,
+        max_tokens=2048,
     )
-    data = json.loads(_strip_code_fences(response.text or ""))
 
     serving_g = float(data.get("serving_g") or 0)
     if serving_g <= 0:
@@ -421,18 +427,12 @@ def suggest_meals_coach(payload: dict) -> dict:
     """Return 3 compact meal ideas tailored to the user's macro digest."""
     if not os.environ.get("GOOGLE_API_KEY"):
         raise AIUnavailable("AI Coach needs GOOGLE_API_KEY configured on the server.")
-    client = _get_client()
-    response = client.models.generate_content(
-        model=MODEL,
-        contents=json.dumps(payload),
-        config={
-            "system_instruction": COACH_INSTRUCTION,
-            "response_mime_type": "application/json",
-            "response_schema": COACH_SCHEMA,
-            "max_output_tokens": 1000,
-        },
+    data = _generate_json(
+        json.dumps(payload),
+        COACH_SCHEMA,
+        system_instruction=COACH_INSTRUCTION,
+        max_tokens=2048,
     )
-    data = json.loads(_strip_code_fences(response.text or ""))
     out_meals = []
     for m in (data.get("meals") or [])[:3]:
         sg = max(30.0, float(m.get("serving_g") or 250))
@@ -521,18 +521,12 @@ def fix_meal_ingredients(payload: dict, image_bytes: bytes | None = None) -> dic
                 "data": _shrink_image(image_bytes, max_side=768),
             }
         })
-    client = _get_client()
-    response = client.models.generate_content(
-        model=MODEL,
-        contents=contents,
-        config={
-            "system_instruction": FIX_MEAL_INSTRUCTION,
-            "response_mime_type": "application/json",
-            "response_schema": FIX_MEAL_SCHEMA,
-            "max_output_tokens": 900,
-        },
+    data = _generate_json(
+        contents,
+        FIX_MEAL_SCHEMA,
+        system_instruction=FIX_MEAL_INSTRUCTION,
+        max_tokens=2048,
     )
-    data = json.loads(_strip_code_fences(response.text or ""))
     out_ops = []
     for raw in (data.get("operations") or [])[:12]:
         op = str(raw.get("op") or "").strip().lower()
