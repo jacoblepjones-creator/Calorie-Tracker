@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Cal AI — Nutrition Journal</title>
-<link rel="manifest" href="/static/manifest.json?v=38">
-<link rel="icon" type="image/png" href="/static/icon-180.png?v=38">
-<link rel="apple-touch-icon" href="/static/icon-180.png?v=38">
+<link rel="manifest" href="/static/manifest.json?v=39">
+<link rel="icon" type="image/png" href="/static/icon-180.png?v=39">
+<link rel="apple-touch-icon" href="/static/icon-180.png?v=39">
 <meta name="theme-color" content="#5A7D2C">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -844,8 +844,8 @@
     *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
   }
 
-  /* ---------- Unified Meal & Ingredient Editor ---------- */
-  .me-photo-wrap { position: relative; margin: -4px 0 12px; border-radius: 18px; overflow: hidden; display: none; }
+  /* ---------- Unified Meal & Ingredient Editor (Matcha Journal Theme) ---------- */
+  .me-photo-wrap { position: relative; margin: 0 0 14px; border-radius: 22px; overflow: hidden; border: 1px solid var(--border); display: none; }
   .me-photo-wrap.show { display: block; }
   .me-photo-wrap img { width: 100%; max-height: 190px; object-fit: cover; display: block; }
   .me-retake-btn {
@@ -853,95 +853,133 @@
     padding: 6px 12px; font-size: 0.74rem; font-weight: 600; cursor: pointer;
     background: rgba(20, 19, 16, 0.72); color: #fff; backdrop-filter: blur(6px);
   }
-  .me-hdr-row { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 10px; }
+  .me-hdr-row { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
   .me-title-in {
-    flex: 1; min-width: 0; border: 1px solid transparent; background: transparent; color: var(--ink);
-    font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif; font-size: 1.55rem; line-height: 1.15;
-    padding: 2px 6px; margin-left: -6px; border-radius: 10px; outline: none;
+    width: 100%; border: 1px solid transparent; background: transparent; color: var(--ink);
+    font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+    font-size: 1.62rem; font-weight: 400; line-height: 1.15;
+    padding: 2px 6px; margin-left: -6px; border-radius: 12px; outline: none;
   }
-  .me-title-in:focus { border-color: var(--emerald); background: var(--input); }
+  .me-title-in:focus { border-color: var(--border-strong); background: var(--card-2); box-shadow: none; }
   .me-sub-lbl { font-size: 0.74rem; color: var(--muted); margin-top: 2px; }
   .me-totals-card {
-    background: var(--card-2); border: 1px solid var(--border); border-radius: 20px;
-    padding: 12px 14px; margin-bottom: 12px;
+    background: var(--card-2); border: 1px solid var(--border); border-radius: 22px;
+    padding: 15px 16px; margin-bottom: 12px;
   }
-  .me-totals-top { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
-  .me-tot-cal { font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif; font-size: 1.85rem; line-height: 1; color: var(--ink); }
-  .me-tot-g { font-size: 0.78rem; color: var(--muted); font-weight: 600; }
-  .me-tot-macros { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-  .me-tot-pill { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 7px 6px; text-align: center; }
-  .me-tot-pill b { display: block; font-size: 0.92rem; color: var(--ink); }
-  .me-tot-pill span { font-size: 0.68rem; color: var(--muted); }
+  .me-totals-top { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+  .me-tot-cal-wrap { display: inline-flex; align-items: baseline; gap: 5px; }
+  .me-tot-cal {
+    font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Times New Roman", serif;
+    font-size: 2.05rem; line-height: 1; color: var(--ink);
+  }
+  .me-tot-cal-u { font-size: 0.78rem; color: var(--muted); font-weight: 500; }
+  .me-tot-g {
+    background: var(--card); border: 1px solid var(--border); border-radius: 999px;
+    padding: 4px 10px; font-size: 0.72rem; color: var(--muted); font-weight: 600;
+  }
+  .me-ribbon { height: 8px; margin: 12px 0; }
+  .me-tot-macros { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+  .me-tot-col .mcol-val { font-size: 0.94rem; font-weight: 600; margin-top: 3px; color: var(--ink); }
+
   .me-fix-card {
-    background: var(--emerald-soft); border: 1px solid var(--border); border-radius: 18px;
-    padding: 11px 12px; margin: 10px 0 14px;
+    background: var(--card-2); border: 1px solid var(--border); border-radius: 22px;
+    padding: 13px 14px; margin: 10px 0 16px;
   }
-  .me-fix-kicker { font-size: 0.72rem; font-weight: 700; color: var(--emerald-deep); letter-spacing: 0.04em; text-transform: uppercase; margin-bottom: 7px; }
-  .me-fix-row { display: flex; gap: 7px; }
-  .me-fix-row input {
-    flex: 1; min-width: 0; border: 1px solid var(--border-strong); border-radius: 12px;
-    padding: 9px 11px; font-size: 0.84rem; background: var(--card); color: var(--ink); outline: none;
+  .me-fix-head { display: flex; align-items: center; gap: 9px; }
+  .me-fix-head .coach-spark { width: 30px; height: 30px; border-radius: 10px; font-size: 0.9rem; }
+  .me-fix-pill {
+    margin-top: 9px; background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+    padding: 4px 4px 4px 12px; display: flex; align-items: center; gap: 6px;
+    transition: border-color 0.2s, box-shadow 0.2s;
   }
-  .me-fix-row input:focus { border-color: var(--emerald); }
-  .me-fix-row button {
+  .me-fix-pill:focus-within { border-color: var(--emerald); box-shadow: 0 0 0 3px var(--emerald-soft); }
+  .me-fix-pill input {
+    flex: 1; min-width: 0; border: none; background: transparent; color: var(--ink);
+    font-size: 0.84rem; padding: 6px 0; outline: none; box-shadow: none;
+  }
+  .me-fix-pill input:focus { box-shadow: none; }
+  .me-fix-pill button {
     border: none; background: var(--emerald); color: #fff; border-radius: 12px;
-    padding: 0 14px; font-size: 0.8rem; font-weight: 700; cursor: pointer; white-space: nowrap;
+    padding: 8px 14px; font-size: 0.78rem; font-weight: 700; cursor: pointer; white-space: nowrap;
   }
-  .me-fix-row button:disabled { opacity: 0.55; cursor: not-allowed; }
-  .me-fix-note { display: none; margin-top: 7px; font-size: 0.76rem; font-weight: 600; color: var(--emerald-deep); }
-  .me-fix-err { display: none; margin-top: 7px; padding: 8px 10px; border-radius: 10px; background: var(--danger-soft); color: var(--danger); font-size: 0.78rem; font-weight: 600; }
-  .me-ing-hdr { display: flex; justify-content: space-between; align-items: center; margin: 4px 0 8px; }
-  .me-ing-hdr span { font-size: 0.82rem; font-weight: 700; color: var(--ink); }
-  .me-add-btn {
-    border: none; background: var(--emerald-soft); color: var(--emerald-deep);
-    border-radius: 999px; padding: 6px 12px; font-size: 0.76rem; font-weight: 700; cursor: pointer;
-  }
+  .me-fix-pill button:disabled { opacity: 0.55; cursor: not-allowed; }
+  .me-fix-chip { background: var(--card) !important; border: 1px solid var(--border) !important; padding: 5px 10px !important; font-size: 0.71rem !important; }
+  .me-fix-note { display: none; margin-top: 9px; background: var(--emerald-soft); color: var(--emerald-deep); border-radius: 12px; padding: 8px 11px; font-size: 0.76rem; font-weight: 600; }
+  .me-fix-err { display: none; margin-top: 9px; padding: 8px 11px; border-radius: 12px; background: var(--danger-soft); color: var(--danger); font-size: 0.78rem; font-weight: 600; }
+
+  .me-ing-hdr { display: flex; justify-content: space-between; align-items: center; margin: 6px 2px 10px; }
+  .me-ing-hdr h4 { margin: 0; font-size: 1.22rem; font-weight: 400; color: var(--ink); }
+  .me-ing-cnt { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Roboto, sans-serif; font-size: 0.76rem; color: var(--muted); margin-left: 4px; font-weight: 500; }
   .me-ing-list { display: flex; flex-direction: column; gap: 10px; margin-bottom: 14px; }
   .me-ing-card {
-    background: var(--card-2); border: 1px solid var(--border); border-radius: 18px;
-    padding: 10px 11px;
+    background: var(--card-2); border: 1px solid var(--border); border-radius: 22px;
+    padding: 13px 14px;
   }
-  .me-ing-top { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; }
+  .me-ing-top { display: flex; align-items: center; gap: 8px; }
   .me-ing-name {
     flex: 1; min-width: 0; border: 1px solid transparent; background: transparent; color: var(--ink);
-    font-size: 0.88rem; font-weight: 600; padding: 3px 6px; margin-left: -6px; border-radius: 8px; outline: none;
+    font-size: 0.92rem; font-weight: 600; padding: 2px 6px; margin-left: -6px; border-radius: 10px; outline: none;
   }
-  .me-ing-name:focus { border-color: var(--emerald); background: var(--card); }
-  .me-ing-kcal { font-size: 0.82rem; font-weight: 700; color: var(--emerald-deep); white-space: nowrap; }
+  .me-ing-name:focus { border-color: var(--border-strong); background: var(--card); box-shadow: none; }
+  .me-ing-kcal-wrap { display: inline-flex; align-items: baseline; gap: 3px; flex-shrink: 0; }
+  .me-ing-kcal { font-size: 1.18rem; line-height: 1; color: var(--ink); }
+  .me-ing-kcal-u { font-size: 0.65rem; color: var(--muted); }
   .me-ing-del {
-    border: none; background: var(--danger-soft); color: var(--danger);
-    width: 26px; height: 26px; border-radius: 50%; font-size: 0.85rem; font-weight: 700;
+    border: none; background: transparent; color: var(--subtle);
+    width: 26px; height: 26px; border-radius: 50%; font-size: 1.15rem; line-height: 1;
     cursor: pointer; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
   }
-  .me-ing-grid { display: grid; grid-template-columns: 1.3fr 1fr 1fr 1fr; gap: 6px; }
-  .me-field { display: flex; flex-direction: column; gap: 3px; }
-  .me-field label { font-size: 0.65rem; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
-  .me-field input {
-    width: 100%; border: 1px solid var(--border-strong); border-radius: 10px; padding: 6px 6px;
-    font-size: 0.84rem; font-weight: 700; text-align: center; background: var(--card); color: var(--ink); outline: none;
+  .me-ing-del:hover, .me-ing-del:active { background: var(--danger-soft); color: var(--danger); }
+
+  .me-wt-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    margin-top: 10px; padding-top: 9px; border-top: 1px solid var(--border);
   }
-  .me-field input:focus { border-color: var(--emerald); }
-  .me-wt-wrap { display: flex; align-items: center; gap: 3px; }
-  .me-wt-wrap input { flex: 1; min-width: 0; padding: 6px 3px; }
+  .me-wt-lbl { font-size: 0.74rem; color: var(--muted); font-weight: 500; }
+  .me-wt-pill {
+    display: inline-flex; align-items: center; gap: 4px;
+    background: var(--card); border: 1px solid var(--border); border-radius: 999px; padding: 3px;
+    transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  .me-wt-pill:focus-within { border-color: var(--emerald); box-shadow: 0 0 0 3px var(--emerald-soft); }
   .me-step {
-    width: 24px; height: 30px; border: 1px solid var(--border-strong); border-radius: 8px;
-    background: var(--card); color: var(--ink); font-size: 0.88rem; font-weight: 700;
+    width: 28px; height: 28px; border-radius: 50%; border: none;
+    background: var(--card-2); color: var(--ink); font-size: 0.95rem; font-weight: 600;
     cursor: pointer; padding: 0; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
   }
-  .me-empty-ing { text-align: center; padding: 18px 10px; color: var(--muted); font-size: 0.84rem; background: var(--card-2); border-radius: 16px; }
+  .me-in-g {
+    width: 54px; border: none; background: transparent; text-align: center;
+    font-size: 0.88rem; font-weight: 700; color: var(--ink); outline: none; padding: 2px 0; box-shadow: none;
+  }
+  .me-in-g:focus { box-shadow: none; }
+  .me-u { font-size: 0.72rem; color: var(--muted); font-weight: 600; margin-right: 4px; }
+
+  .me-mac-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-top: 8px; }
+  .me-mac-tile {
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+    padding: 7px 9px; transition: border-color 0.2s, box-shadow 0.2s;
+  }
+  .me-mac-tile:focus-within { border-color: var(--emerald); box-shadow: 0 0 0 3px var(--emerald-soft); }
+  .me-mac-tile .mcol-lbl { font-size: 0.66rem; gap: 5px; }
+  .me-mac-in { display: flex; align-items: baseline; gap: 2px; margin-top: 3px; }
+  .me-mac-in input {
+    width: 100%; min-width: 0; border: none; background: transparent; padding: 0;
+    font-size: 0.88rem; font-weight: 700; color: var(--ink); outline: none; box-shadow: none;
+  }
+  .me-mac-in input:focus { box-shadow: none; }
+  .me-mac-in span { font-size: 0.7rem; color: var(--muted); flex-shrink: 0; }
+  .me-empty-ing { text-align: center; padding: 20px 12px; color: var(--muted); font-size: 0.84rem; background: var(--card-2); border: 1px solid var(--border); border-radius: 20px; }
+
   .ing-picked-bar {
-    display: none; background: var(--emerald-soft); border: 1px solid var(--border);
-    border-radius: 18px; padding: 11px 12px; margin: 10px 0;
+    display: none; background: var(--card-2); border: 1px solid var(--border);
+    border-radius: 22px; padding: 13px 14px; margin: 10px 0;
   }
   .ing-picked-bar.show { display: block; }
-  .ing-picked-row { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
-  .ing-picked-row input {
-    width: 78px; text-align: center; border: 1px solid var(--border-strong); border-radius: 10px;
-    padding: 7px 6px; font-size: 0.92rem; font-weight: 700; background: var(--card); color: var(--ink);
+  .ing-picked-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 10px; }
+  .ing-results-card {
+    background: var(--card-2); border: 1px solid var(--border); border-radius: 22px;
+    padding: 2px 13px; max-height: 44vh; overflow-y: auto; margin-top: 10px;
   }
-  .ing-search-list { max-height: 46vh; overflow-y: auto; margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
-  .ing-cust-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; margin-top: 8px; }
-  .ing-cust-grid label { display: flex; flex-direction: column; gap: 4px; font-size: 0.74rem; font-weight: 600; color: var(--muted); }
 </style>
 </head>
 <body>
@@ -952,7 +990,7 @@
 <div id="auth-screen">
   <div class="auth-card">
     <div class="auth-brand">
-      <img src="/static/icon-180.png?v=26" alt="Cal AI">
+      <img src="/static/icon-180.png?v=39" alt="Cal AI">
       <h1 class="serif">Cal <em>AI</em></h1>
     </div>
     <p>Mindful nutrition, streaks &amp; cloud sync.</p>
@@ -1621,21 +1659,39 @@
     </div>
     <div class="me-hdr-row">
       <div style="flex:1;min-width:0">
+        <div class="set-kicker" id="me-kicker">Meal review</div>
         <input id="me-title" class="me-title-in" maxlength="80" value="Meal" aria-label="Meal title">
-        <div class="me-sub-lbl" id="me-sub">Edit weights, macros, or use Fix It</div>
+        <div class="me-sub-lbl" id="me-sub">Tap any portion or macro to adjust</div>
       </div>
       <button type="button" class="close-round sheet-x" data-close="meal-editor-backdrop" aria-label="Close">✕</button>
     </div>
 
     <div class="me-totals-card">
       <div class="me-totals-top">
-        <span class="me-tot-cal tnum" id="me-tot-cal">0 kcal</span>
+        <div class="me-tot-cal-wrap">
+          <span class="me-tot-cal tnum" id="me-tot-cal">0</span>
+          <span class="me-tot-cal-u">kcal</span>
+        </div>
         <span class="me-tot-g tnum" id="me-tot-g">0g total</span>
       </div>
+      <div class="macro-ribbon-bar me-ribbon">
+        <div id="me-bar-p" style="flex:1;background:var(--protein)"></div>
+        <div id="me-bar-c" style="flex:1;background:var(--carbs)"></div>
+        <div id="me-bar-f" style="flex:1;background:var(--fat)"></div>
+      </div>
       <div class="me-tot-macros">
-        <div class="me-tot-pill"><b class="tnum" id="me-tot-p">0g</b><span>Protein</span></div>
-        <div class="me-tot-pill"><b class="tnum" id="me-tot-c">0g</b><span>Carbs</span></div>
-        <div class="me-tot-pill"><b class="tnum" id="me-tot-f">0g</b><span>Fat</span></div>
+        <div class="me-tot-col">
+          <div class="mcol-lbl"><span class="mdot" style="background:var(--protein)"></span>Protein</div>
+          <div class="mcol-val tnum" id="me-tot-p">0g</div>
+        </div>
+        <div class="me-tot-col">
+          <div class="mcol-lbl"><span class="mdot" style="background:var(--carbs)"></span>Carbs</div>
+          <div class="mcol-val tnum" id="me-tot-c">0g</div>
+        </div>
+        <div class="me-tot-col">
+          <div class="mcol-lbl"><span class="mdot" style="background:var(--fat)"></span>Fat</div>
+          <div class="mcol-val tnum" id="me-tot-f">0g</div>
+        </div>
       </div>
     </div>
 
@@ -1647,18 +1703,27 @@
     </div>
 
     <div class="me-fix-card">
-      <div class="me-fix-kicker">✨ Fix It with AI</div>
-      <div class="me-fix-row">
-        <input id="me-fix-input" maxlength="300" placeholder="Add 15g olive oil, half an avocado, swap white for brown rice…">
+      <div class="me-fix-head">
+        <div class="coach-spark">✦</div>
+        <div class="serif" style="font-size:1.12rem;line-height:1.1">Fix <em>it</em></div>
+        <span style="font-size:0.72rem;color:var(--muted);margin-left:auto">AI adjust</span>
+      </div>
+      <div class="me-fix-pill">
+        <input id="me-fix-input" maxlength="300" placeholder="Add 15g olive oil, half an avocado, swap rice…">
         <button type="button" id="me-fix-btn">Fix It</button>
+      </div>
+      <div class="readd-strip" style="margin-top:6px">
+        <button type="button" class="readd-chip me-fix-chip">Add 15g olive oil</button>
+        <button type="button" class="readd-chip me-fix-chip">Add half an avocado</button>
+        <button type="button" class="readd-chip me-fix-chip">Swap white rice for brown rice</button>
       </div>
       <div class="me-fix-note" id="me-fix-note"></div>
       <div class="me-fix-err" id="me-fix-err"></div>
     </div>
 
     <div class="me-ing-hdr">
-      <span id="me-ing-count">Ingredients (0)</span>
-      <button type="button" class="me-add-btn" id="me-add-ing-btn">+ Add Ingredient</button>
+      <h4 class="serif">On the <em>plate</em><span class="me-ing-cnt tnum" id="me-ing-count"></span></h4>
+      <button type="button" class="chip-btn accent" id="me-add-ing-btn">+ Add ingredient</button>
     </div>
 
     <div class="me-ing-list" id="me-ing-list"></div>
@@ -1672,45 +1737,57 @@
 <div class="sheet-backdrop" id="ing-search-backdrop" style="z-index:65">
   <div class="sheet" role="dialog" aria-label="Add ingredient">
     <div class="sheet-grab"></div>
-    <h2><span>Add ingredient</span><button type="button" class="sheet-x" data-close="ing-search-backdrop" aria-label="Close">✕</button></h2>
+    <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;margin-bottom:12px">
+      <div>
+        <div class="set-kicker">Add to plate</div>
+        <h3 class="serif" style="font-size:1.55rem;font-weight:400;margin:2px 0 0">Find an <em>ingredient</em></h3>
+      </div>
+      <button type="button" class="close-round sheet-x" data-close="ing-search-backdrop" aria-label="Close">✕</button>
+    </div>
     <div class="seg" id="ing-mode-seg">
       <button type="button" data-mode="search" class="on">Search 5,500+ Foods</button>
       <button type="button" data-mode="custom">Custom Entry</button>
     </div>
 
     <div id="ing-search-pane">
-      <div class="barcode-manual" style="margin-top:0">
-        <input id="ing-search-q" type="search" placeholder="Search chicken, olive oil, avocado, rice…" autocomplete="off">
-        <button type="button" id="ing-online-btn" style="font-size:0.78rem;padding:0 12px">🌐</button>
+      <div class="search-row-wrap">
+        <div class="search-box" style="background:var(--card-2);box-shadow:none">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color:var(--muted);flex-shrink:0"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="ing-search-q" type="search" placeholder="Search chicken, olive oil, avocado, rice…" autocomplete="off">
+        </div>
+        <button type="button" class="or-prompt-btn" id="ing-online-btn" style="box-shadow:none">🌐</button>
       </div>
       <div class="ing-picked-bar" id="ing-picked-bar">
-        <div style="font-weight:700;font-size:0.9rem" id="ing-picked-name">Food</div>
-        <div style="font-size:0.74rem;color:var(--muted)" id="ing-picked-sub"></div>
+        <div style="font-weight:600;font-size:0.94rem" id="ing-picked-name">Food</div>
+        <div style="font-size:0.74rem;color:var(--muted);margin-top:2px" id="ing-picked-sub"></div>
         <div class="ing-picked-row">
-          <button type="button" class="me-step" id="ing-picked-m10" style="width:32px;height:34px">−</button>
-          <input id="ing-picked-g" type="number" min="1" max="5000" step="1" inputmode="decimal" value="100" class="tnum">
-          <span style="font-size:0.78rem;font-weight:700;color:var(--muted)">g</span>
-          <button type="button" class="me-step" id="ing-picked-p10" style="width:32px;height:34px">+</button>
-          <button type="button" class="me-add-btn" id="ing-picked-confirm" style="margin-left:auto;background:var(--emerald);color:#fff;padding:8px 14px">Add</button>
+          <div class="me-wt-pill">
+            <button type="button" class="me-step" id="ing-picked-m10">−</button>
+            <input id="ing-picked-g" class="me-in-g tnum" type="number" min="1" max="5000" step="1" inputmode="decimal" value="100">
+            <span class="me-u">g</span>
+            <button type="button" class="me-step" id="ing-picked-p10">+</button>
+          </div>
+          <button type="button" class="chip-btn" id="ing-picked-confirm" style="background:var(--emerald);border-color:transparent;color:#fff;padding:8px 16px">+ Add</button>
         </div>
-        <div style="font-size:0.76rem;font-weight:600;color:var(--emerald-deep);margin-top:6px" class="tnum" id="ing-picked-mac"></div>
+        <div style="font-size:0.76rem;font-weight:600;color:var(--emerald-deep);margin-top:8px" class="tnum" id="ing-picked-mac"></div>
       </div>
-      <div class="ing-search-list" id="ing-search-results"></div>
+      <div class="ing-results-card" id="ing-search-results"></div>
     </div>
 
     <div id="ing-custom-pane" style="display:none">
-      <label style="display:flex;flex-direction:column;gap:4px;font-size:0.74rem;font-weight:600;color:var(--muted)">
-        Ingredient Name
-        <input id="ing-cust-name" class="num-in" placeholder="e.g. Homemade Salsa" maxlength="80">
-      </label>
-      <div class="ing-cust-grid">
-        <label>Weight (g)<input id="ing-cust-g" class="num-in tnum" type="number" min="1" max="5000" step="1" inputmode="decimal" value="100"></label>
-        <label>Protein (g)<input id="ing-cust-p" class="num-in tnum" type="number" min="0" max="1000" step="0.1" inputmode="decimal" value="0"></label>
-        <label>Carbs (g)<input id="ing-cust-c" class="num-in tnum" type="number" min="0" max="1000" step="0.1" inputmode="decimal" value="0"></label>
-        <label>Fat (g)<input id="ing-cust-f" class="num-in tnum" type="number" min="0" max="1000" step="0.1" inputmode="decimal" value="0"></label>
+      <div class="set-block" style="margin-top:4px">
+        <label class="f-lbl">Ingredient name
+          <input id="ing-cust-name" class="f-in" placeholder="e.g. Homemade Salsa" maxlength="80" style="margin-top:4px">
+        </label>
+        <div class="calc-grid2">
+          <label><span class="f-lbl">Weight (g)</span><input id="ing-cust-g" class="f-in tnum" type="number" min="1" max="5000" step="1" inputmode="decimal" value="100"></label>
+          <label><span class="f-lbl">Protein (g)</span><input id="ing-cust-p" class="f-in tnum" type="number" min="0" max="1000" step="0.1" inputmode="decimal" value="0"></label>
+          <label><span class="f-lbl">Carbs (g)</span><input id="ing-cust-c" class="f-in tnum" type="number" min="0" max="1000" step="0.1" inputmode="decimal" value="0"></label>
+          <label><span class="f-lbl">Fat (g)</span><input id="ing-cust-f" class="f-in tnum" type="number" min="0" max="1000" step="0.1" inputmode="decimal" value="0"></label>
+        </div>
+        <div class="coach-note-box tnum" id="ing-cust-cal" style="margin-top:10px">Calculated: 0 kcal</div>
       </div>
-      <div class="energy-sum tnum" id="ing-cust-cal" style="margin-top:10px">Calculated: 0 kcal</div>
-      <button type="button" class="big-btn go" id="ing-cust-add">Add Custom Ingredient</button>
+      <button type="button" class="big-btn go" id="ing-cust-add" style="margin-top:12px">Add Custom Ingredient</button>
     </div>
   </div>
 </div>
@@ -3335,11 +3412,12 @@ function openMealEditor(opts) {
     pImg.src = "";
     pWrap.classList.remove("show");
   }
-  document.getElementById("me-retake-btn").style.display = meState.mode === "scan" ? "inline-flex" : "none";
+  document.getElementById("me-retake-btn").style.display = (meState.mode === "scan" && safePic) ? "inline-flex" : "none";
+  document.getElementById("me-kicker").textContent = meState.mode === "edit" ? "Logged meal" : "Meal review";
   document.getElementById("me-title").value = meState.title;
   document.getElementById("me-sub").textContent = meState.mode === "edit"
-    ? "Edit weights, override macros, or use Fix It"
-    : "Review detected ingredients before logging";
+    ? "Tap any portion or macro to adjust"
+    : "Review each ingredient before logging";
 
   document.querySelectorAll("#me-meal-pick button").forEach((b) => {
     b.classList.toggle("sel", b.dataset.meal === meState.mealSlot);
@@ -3372,13 +3450,17 @@ function openMealEditorForEntry(mealSlot, en, dateKeyStr) {
 function syncMealEditorTotals() {
   if (!meState) return;
   const t = sumIngredients(meState.ingredients);
-  document.getElementById("me-tot-cal").textContent = ri(t.calories).toLocaleString() + " kcal";
+  document.getElementById("me-tot-cal").textContent = ri(t.calories).toLocaleString();
   document.getElementById("me-tot-g").textContent = Math.round(t.grams) + "g total";
   document.getElementById("me-tot-p").textContent = r1(t.protein) + "g";
   document.getElementById("me-tot-c").textContent = r1(t.carbs) + "g";
   document.getElementById("me-tot-f").textContent = r1(t.fat) + "g";
+  const pK = Math.max(1, t.protein * 4), cK = Math.max(1, t.carbs * 4), fK = Math.max(1, t.fat * 9);
+  document.getElementById("me-bar-p").style.flex = String(pK);
+  document.getElementById("me-bar-c").style.flex = String(cK);
+  document.getElementById("me-bar-f").style.flex = String(fK);
   const n = meState.ingredients.length;
-  document.getElementById("me-ing-count").textContent = "Ingredients (" + n + ")";
+  document.getElementById("me-ing-count").textContent = " · " + n;
   const saveBtn = document.getElementById("me-save-btn");
   saveBtn.textContent = meState.mode === "edit"
     ? "Save Changes"
@@ -3408,20 +3490,22 @@ function renderMealEditorIngredients() {
       '<div class="me-ing-top">' +
         '<input class="me-ing-name" maxlength="80" aria-label="Ingredient name">' +
         '<span class="badge ' + bm.cls + '">' + bm.txt + '</span>' +
-        '<span class="me-ing-kcal tnum">' + ri(ing.calories) + ' kcal</span>' +
-        '<button type="button" class="me-ing-del" aria-label="Delete ingredient">✕</button>' +
+        '<span class="me-ing-kcal-wrap"><span class="serif me-ing-kcal tnum">' + ri(ing.calories) + '</span><span class="me-ing-kcal-u">kcal</span></span>' +
+        '<button type="button" class="me-ing-del" aria-label="Delete ingredient">×</button>' +
       '</div>' +
-      '<div class="me-ing-grid">' +
-        '<div class="me-field"><label>Weight (g)</label>' +
-          '<div class="me-wt-wrap">' +
-            '<button type="button" class="me-step" data-d="-10" aria-label="Minus 10g">−</button>' +
-            '<input class="me-in-g tnum" type="number" min="0" max="5000" step="1" inputmode="decimal">' +
-            '<button type="button" class="me-step" data-d="10" aria-label="Plus 10g">+</button>' +
-          '</div>' +
+      '<div class="me-wt-row">' +
+        '<span class="me-wt-lbl">Portion weight</span>' +
+        '<div class="me-wt-pill">' +
+          '<button type="button" class="me-step" data-d="-10" aria-label="Minus 10g">−</button>' +
+          '<input class="me-in-g tnum" type="number" min="0" max="5000" step="1" inputmode="decimal">' +
+          '<span class="me-u">g</span>' +
+          '<button type="button" class="me-step" data-d="10" aria-label="Plus 10g">+</button>' +
         '</div>' +
-        '<div class="me-field"><label>Protein (g)</label><input class="me-in-p tnum" type="number" min="0" max="2000" step="0.1" inputmode="decimal"></div>' +
-        '<div class="me-field"><label>Carbs (g)</label><input class="me-in-c tnum" type="number" min="0" max="2000" step="0.1" inputmode="decimal"></div>' +
-        '<div class="me-field"><label>Fat (g)</label><input class="me-in-f tnum" type="number" min="0" max="2000" step="0.1" inputmode="decimal"></div>' +
+      '</div>' +
+      '<div class="me-mac-grid">' +
+        '<div class="me-mac-tile"><div class="mcol-lbl"><span class="mdot" style="background:var(--protein)"></span>Protein</div><div class="me-mac-in"><input class="me-in-p tnum" type="number" min="0" max="2000" step="0.1" inputmode="decimal"><span>g</span></div></div>' +
+        '<div class="me-mac-tile"><div class="mcol-lbl"><span class="mdot" style="background:var(--carbs)"></span>Carbs</div><div class="me-mac-in"><input class="me-in-c tnum" type="number" min="0" max="2000" step="0.1" inputmode="decimal"><span>g</span></div></div>' +
+        '<div class="me-mac-tile"><div class="mcol-lbl"><span class="mdot" style="background:var(--fat)"></span>Fat</div><div class="me-mac-in"><input class="me-in-f tnum" type="number" min="0" max="2000" step="0.1" inputmode="decimal"><span>g</span></div></div>' +
       '</div>';
 
     const nmIn = card.querySelector(".me-ing-name");
@@ -3455,7 +3539,7 @@ function renderMealEditorIngredients() {
       pIn.value = r1(ing.protein);
       cIn.value = r1(ing.carbs);
       fIn.value = r1(ing.fat);
-      kcalEl.textContent = ri(ing.calories) + " kcal";
+      kcalEl.textContent = ri(ing.calories);
       markEditedBadge();
       syncMealEditorTotals();
     };
@@ -3482,7 +3566,7 @@ function renderMealEditorIngredients() {
         carbs: ing.carbs / denom,
         fat: ing.fat / denom,
       };
-      kcalEl.textContent = ri(ing.calories) + " kcal";
+      kcalEl.textContent = ri(ing.calories);
       markEditedBadge();
       syncMealEditorTotals();
     };
@@ -3621,6 +3705,11 @@ document.getElementById("me-fix-btn").addEventListener("click", runFixIt);
 document.getElementById("me-fix-input").addEventListener("keydown", (e) => {
   if (e.key === "Enter") { e.preventDefault(); runFixIt(); }
 });
+document.querySelectorAll(".me-fix-chip").forEach((b) => b.addEventListener("click", () => {
+  const inp = document.getElementById("me-fix-input");
+  inp.value = b.textContent;
+  inp.focus();
+}));
 
 document.getElementById("me-save-btn").addEventListener("click", () => {
   if (!meState) return;
@@ -4573,7 +4662,7 @@ if ("serviceWorker" in navigator) {
     if (!swRefreshing) { swRefreshing = true; location.reload(); }
   });
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/static/sw.js?v=38", { updateViaCache: "none" })
+    navigator.serviceWorker.register("/static/sw.js?v=39", { updateViaCache: "none" })
       .then((reg) => reg.update().catch(() => {}))
       .catch(() => {});
   });
